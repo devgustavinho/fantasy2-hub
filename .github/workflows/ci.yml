@@ -42,3 +42,4 @@ jobs:
           node src/modules/horarios/mudancaWindows.selftest.js
           node src/modules/rag/perda-garantia.selftest.js
           node src/modules/stats/routes.selftest.js
+          node src/modules/waha/handler.selftest.js
