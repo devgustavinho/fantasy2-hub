@@ -18,12 +18,18 @@ import { resolveInternalJwtAccess } from "./loopback.js";
 
 const getUserById = sqlite.prepare(
   `SELECT u.id, u.apartment_id, u.name, u.email, u.role, u.approval_status, u.whatsapp, u.whatsapp_visible,
-          u.household_role, u.totp_enabled,
+          u.household_role, u.totp_enabled, u.session_version,
           a.tower AS tower, a.code AS apartment_code
    FROM users u
    LEFT JOIN apartments a ON a.id = u.apartment_id
    WHERE u.id = ?`,
 );
+
+function sessionVersionMatches(user, payload) {
+  const expected = Number(user.session_version) || 0;
+  const got = Number.isInteger(payload?.sv) ? payload.sv : 0;
+  return got === expected;
+}
 
 const API_TOKEN_AUTH_ERRORS = {
   expired: { code: "api_token_expired", message: "API token expirado." },
@@ -70,14 +76,14 @@ export function loadSession(req, _res, next) {
             req.internalJwtRejected = access;
           } else {
             const user = getUserById.get(payload.sub);
-            if (user) {
+            if (user && sessionVersionMatches(user, payload)) {
               req.user = attachRoles(user);
               req.authKind = "internal";
             }
           }
         } else {
           const user = getUserById.get(payload.sub);
-          if (user) {
+          if (user && sessionVersionMatches(user, payload)) {
             req.user = attachRoles(user);
             req.authKind = "session";
           }

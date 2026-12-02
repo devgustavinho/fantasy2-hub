@@ -55,7 +55,12 @@ function loopbackBearer(req) {
     if (!req.apiTokenScopes?.includes("mcp")) {
       return { error: "Token sem escopo mcp." };
     }
-    return { token: signInternalSession({ sub: req.user.id }) };
+    return {
+      token: signInternalSession({
+        sub: req.user.id,
+        sv: Number(req.user.session_version) || 0,
+      }),
+    };
   }
   const token = bearerToken(req);
   if (!token) return { error: "Authorization Bearer obrigatório." };
@@ -147,7 +152,10 @@ export function mcpRoutes() {
     if (!req.apiTokenScopes?.includes("mcp")) {
       return res.status(403).json({ message: "Token sem escopo mcp." });
     }
-    const token = signInternalSession({ sub: req.user.id });
+    const token = signInternalSession({
+      sub: req.user.id,
+      sv: Number(req.user.session_version) || 0,
+    });
     res.json({ token, expiresIn: INTERNAL_SESSION_TTL_SECONDS });
   });
 

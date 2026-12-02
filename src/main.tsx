@@ -15,3 +15,12 @@ createRoot(document.getElementById("root")!).render(
     </ErrorBoundary>
   </StrictMode>,
 );
+
+// Registra o SW cedo pra PWA antiga receber skipWaiting / limpeza de cache.
+if (typeof window !== "undefined" && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {
+      // Sem SW (preview local / browser sem suporte) — ok.
+    });
+  });
+}

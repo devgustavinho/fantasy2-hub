@@ -36,7 +36,7 @@ export function TopBar() {
 
   async function handleLogout() {
     await logout();
-    navigate("/login");
+    navigate("/", { replace: true });
   }
 
   if (!user) return null;

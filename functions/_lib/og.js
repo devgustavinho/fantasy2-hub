@@ -1,10 +1,14 @@
 /**
  * Injeta meta OG/Twitter no HTML da SPA (Cloudflare Pages + HTMLRewriter).
- * API_URL: env da Pages (fallback produção).
+ * Com o Hub descontinuado publicamente, OG sempre reflete o encerramento.
  */
 
 export const DEFAULT_API_URL = "https://api-fantasy2.gcsolutions-devs.com.br";
 export const DEFAULT_APP_NAME = "Fantasy 2 Hub";
+
+const DISCONTINUED_TITLE = "Fantasy 2 Hub — descontinuado";
+const DISCONTINUED_DESCRIPTION =
+  "O Fantasy 2 Hub foi descontinuado. Até mais e obrigado pelos peixes.";
 
 export function apiBase(env) {
   const raw = (env && (env.API_URL || env.VITE_API_URL)) || DEFAULT_API_URL;
@@ -19,14 +23,9 @@ export function escapeAttr(value) {
     .replace(/>/g, "&gt;");
 }
 
-export async function fetchOgJson(env, path) {
-  const url = `${apiBase(env)}${path}`;
-  const res = await fetch(url, {
-    headers: { Accept: "application/json" },
-    cf: { cacheTtl: 120, cacheEverything: true },
-  });
-  if (!res.ok) return null;
-  return res.json();
+export async function fetchOgJson(_env, _path) {
+  // API OG pública desligada — Functions não buscam mais metadados de pautas/negócios.
+  return null;
 }
 
 /** @deprecated use fetchOgJson */
@@ -40,6 +39,7 @@ export function buildMetaHtml({ title, description, url, image, twitterCard = "s
   const card = escapeAttr(twitterCard);
   return [
     `<title>${t}</title>`,
+    `<meta name="robots" content="noindex, nofollow" />`,
     `<meta name="description" content="${d}" />`,
     `<meta property="og:site_name" content="${escapeAttr(DEFAULT_APP_NAME)}" />`,
     `<meta property="og:type" content="website" />`,
@@ -68,6 +68,11 @@ export function injectOg(htmlResponse, meta) {
         el.remove();
       },
     })
+    .on('meta[name="robots"]', {
+      element(el) {
+        el.remove();
+      },
+    })
     .on('meta[property^="og:"]', {
       element(el) {
         el.remove();
@@ -86,36 +91,17 @@ export function injectOg(htmlResponse, meta) {
     .transform(htmlResponse);
 }
 
-function absoluteImage(origin, imagePath) {
-  if (!imagePath) return `${origin}/logo.png`;
-  if (/^https?:\/\//i.test(imagePath)) return imagePath;
-  return `${origin}${imagePath.startsWith("/") ? "" : "/"}${imagePath}`;
-}
-
-export async function serveSpaWithOg(context, payload) {
+/** Sempre serve a SPA com meta de descontinuação (payload OG ignorado). */
+export async function serveSpaWithOg(context, _payload) {
   const { request, env } = context;
   const origin = new URL(request.url).origin;
   const assetRes = await env.ASSETS.fetch(new URL("/index.html", request.url));
 
-  if (!payload) {
-    return assetRes;
-  }
-
-  const title = payload.title || payload.name;
-  const description =
-    payload.description?.trim() ||
-    (payload.slug != null
-      ? `Negócio no ${DEFAULT_APP_NAME}. Peça pelo hub.`
-      : `Vote na pauta do condomínio no ${DEFAULT_APP_NAME}.`);
-
-  const imageSource = payload.image || payload.imagePath;
-  const image = absoluteImage(origin, imageSource);
-
   return injectOg(assetRes, {
-    title,
-    description,
+    title: DISCONTINUED_TITLE,
+    description: DISCONTINUED_DESCRIPTION,
     url: request.url.split("?")[0],
-    image,
-    twitterCard: imageSource ? "summary_large_image" : "summary",
+    image: `${origin}/logo.png`,
+    twitterCard: "summary",
   });
 }

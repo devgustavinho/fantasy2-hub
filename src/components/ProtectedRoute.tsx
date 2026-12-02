@@ -1,9 +1,9 @@
-import { Navigate, Outlet, useLocation } from "react-router-dom";
+import { Navigate, Outlet } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card";
 import { PendingApproval } from "@/components/PendingApproval";
 import { useAuth } from "@/contexts/AuthContext";
 import { activeIsAdmin, activeIsStaff } from "@/lib/roles";
-import Landing from "@/pages/Landing";
+import Discontinued from "@/pages/Discontinued";
 
 function ApprovalGate() {
   const { user, logout } = useAuth();
@@ -20,33 +20,25 @@ function ApprovalGate() {
   );
 }
 
-// Guarda o destino original (ex. um link de pauta compartilhado no WhatsApp) pra Login.tsx
-// mandar de volta pra lá depois de autenticar, em vez de sempre cair na home.
-function useLoginRedirect() {
-  const location = useLocation();
-  return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+/** Sem sessão → página de descontinuação (nunca o login oculto). */
+function useAnonFallback() {
+  return <Discontinued />;
 }
 
 export function ProtectedRoute() {
   const { user, loading } = useAuth();
-  const location = useLocation();
-  const redirect = useLoginRedirect();
+  const anon = useAnonFallback();
   if (loading) return null;
-  if (!user) {
-    // "/" sem sessão mostra a landing page (explica o que é o site) em vez de já cair direto no
-    // login sem contexto nenhum — as demais rotas protegidas continuam indo pro /login normal.
-    if (location.pathname === "/") return <Landing />;
-    return redirect;
-  }
+  if (!user) return anon;
   return <ApprovalGate />;
 }
 
 // admin + sindico: painel de pautas por engajamento, marcar/reabrir pauta
 export function StaffRoute() {
   const { user, loading } = useAuth();
-  const redirect = useLoginRedirect();
+  const anon = useAnonFallback();
   if (loading) return null;
-  if (!user) return redirect;
+  if (!user) return anon;
   if (!activeIsStaff(user.role)) return <Navigate to="/" replace />;
   return <ApprovalGate />;
 }
@@ -54,9 +46,9 @@ export function StaffRoute() {
 // só admin: ações administrativas mais sensíveis (auditoria, promover a admin, etc.)
 export function AdminOnlyRoute() {
   const { user, loading } = useAuth();
-  const redirect = useLoginRedirect();
+  const anon = useAnonFallback();
   if (loading) return null;
-  if (!user) return redirect;
+  if (!user) return anon;
   if (!activeIsAdmin(user.role)) return <Navigate to="/" replace />;
   return <ApprovalGate />;
 }

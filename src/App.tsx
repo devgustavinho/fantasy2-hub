@@ -7,10 +7,9 @@ import { DesktopSidebar } from "@/components/DesktopSidebar";
 import { OnboardingBanner } from "@/components/OnboardingBanner";
 import { PortalWelcomeGate } from "@/components/PortalWelcomeGate";
 import { VisitBeacon } from "@/components/VisitBeacon";
+import { getHiddenSigninPath } from "@/lib/hiddenSignin";
 import Login from "@/pages/Login";
-import Register from "@/pages/Register";
-import ResetPassword from "@/pages/ResetPassword";
-import ForgotPassword from "@/pages/ForgotPassword";
+import Discontinued from "@/pages/Discontinued";
 import Home from "@/pages/Home";
 import PortalWelcome from "@/pages/PortalWelcome";
 import TopicsList from "@/pages/TopicsList";
@@ -33,7 +32,6 @@ import Faq from "@/pages/Faq";
 import ClimateList from "@/pages/ClimateList";
 import ClimateDetail from "@/pages/ClimateDetail";
 import ImprovementsBoard from "@/pages/ImprovementsBoard";
-import Welcome from "@/pages/Welcome";
 import WelcomeAdmin from "@/pages/WelcomeAdmin";
 import OnboardingPreview from "@/pages/OnboardingPreview";
 import SystemSettings from "@/pages/SystemSettings";
@@ -42,7 +40,8 @@ import Horarios from "@/pages/Horarios";
 import Documentos from "@/pages/Documentos";
 import ContabilList from "@/pages/ContabilList";
 import ContabilDetail from "@/pages/ContabilDetail";
-import NotFound from "@/pages/NotFound";
+
+const hiddenSigninPath = getHiddenSigninPath();
 
 const queryClient = new QueryClient();
 
@@ -88,11 +87,13 @@ export default function App() {
         <VisitBeacon />
         <BrowserRouter>
           <Routes>
-            <Route path="/login" element={<Login />} />
-            <Route path="/register" element={<Register />} />
-            <Route path="/esqueci-senha" element={<ForgotPassword />} />
-            <Route path="/redefinir-senha" element={<ResetPassword />} />
-            <Route path="/boas-vindas" element={<Welcome />} />
+            {/* Login só na rota oculta (build env). Rotas públicas antigas → descontinuação. */}
+            {hiddenSigninPath ? <Route path={hiddenSigninPath} element={<Login />} /> : null}
+            <Route path="/login" element={<Discontinued />} />
+            <Route path="/register" element={<Discontinued />} />
+            <Route path="/esqueci-senha" element={<Discontinued />} />
+            <Route path="/redefinir-senha" element={<Discontinued />} />
+            <Route path="/boas-vindas" element={<Discontinued />} />
 
             <Route element={<ProtectedRoute />}>
               <Route
@@ -348,8 +349,8 @@ export default function App() {
               />
             </Route>
 
-            {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
-            <Route path="*" element={<NotFound />} />
+            {/* Rotas desconhecidas (e PWA antiga) → página de descontinuação */}
+            <Route path="*" element={<Discontinued />} />
           </Routes>
         </BrowserRouter>
       </AuthProvider>

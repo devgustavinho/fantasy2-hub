@@ -2,6 +2,7 @@ import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import { sqlite } from "../../db/client.js";
 import { requireApproved, requireAuth, requireAdmin } from "../../auth/guards.js";
+import { rejectPublicAccess } from "../../auth/publicAccess.js";
 
 const VISITOR_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -66,23 +67,8 @@ function visitsPayload() {
 export function statsRoutes() {
   const router = Router();
 
-  // Beacon público: registra abertura do hub. Auth opcional (liga visitor → user).
-  router.post("/visit", visitLimiter, (req, res) => {
-    const raw = typeof req.body?.visitorId === "string" ? req.body.visitorId.trim() : "";
-    if (!VISITOR_ID_RE.test(raw)) {
-      return res.status(400).json({ message: "visitorId inválido." });
-    }
-
-    const userId = req.user?.id ?? null;
-    const existing = getVisit.get(raw);
-    if (existing) {
-      touchVisit.run(userId, raw);
-    } else {
-      insertVisit.run(raw, userId);
-    }
-
-    res.status(204).end();
-  });
+  // Beacon público desligado na descontinuação (evita telemetria anônima).
+  router.post("/visit", visitLimiter, rejectPublicAccess);
 
   // Contadores da home — qualquer usuário aprovado.
   router.get("/home", requireAuth, requireApproved, (_req, res) => {

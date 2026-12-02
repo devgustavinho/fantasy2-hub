@@ -72,7 +72,11 @@ export async function establishSession(user) {
   }
 
   markUserLoggedIn(user.id);
-  return { status: "ok", user: toPublicUser(withRoles), token: signSession({ sub: user.id }) };
+  return {
+    status: "ok",
+    user: toPublicUser(withRoles),
+    token: signSession({ sub: user.id, sv: Number(user.session_version) || 0 }),
+  };
 }
 
 export function confirmTotpSetup(token, code) {
@@ -85,9 +89,10 @@ export function confirmTotpSetup(token, code) {
 
   enableTotp.run(user.id);
   markUserLoggedIn(user.id);
+  const fresh = getUserById.get(user.id) || { ...user, totp_enabled: 1 };
   return {
-    user: toPublicUser({ ...user, totp_enabled: 1 }),
-    token: signSession({ sub: user.id }),
+    user: toPublicUser({ ...fresh, totp_enabled: 1 }),
+    token: signSession({ sub: fresh.id, sv: Number(fresh.session_version) || 0 }),
   };
 }
 
@@ -100,7 +105,10 @@ export function verifyTotpLogin(token, code) {
   if (!verifyTotpCode(user.totp_secret, code)) return { error: "Código inválido." };
 
   markUserLoggedIn(user.id);
-  return { user: toPublicUser(user), token: signSession({ sub: user.id }) };
+  return {
+    user: toPublicUser(user),
+    token: signSession({ sub: user.id, sv: Number(user.session_version) || 0 }),
+  };
 }
 
 /** Inicia setup de 2FA com sessão já autenticada (ex.: promovido após login). */
