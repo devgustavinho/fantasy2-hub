@@ -5,6 +5,7 @@ import { z } from "zod";
 import { sqlite } from "../../db/client.js";
 import { env } from "../../env.js";
 import { requireAuth, requireApproved, requireAdmin } from "../../auth/guards.js";
+import { rejectPublicAccess } from "../../auth/publicAccess.js";
 import { recordAudit } from "../audit/service.js";
 import { processAndSaveImage } from "../../lib/media.js";
 import { ingestWelcome, scheduleIngest } from "../rag/ingest.js";
@@ -47,12 +48,8 @@ function publicUrl() {
 export function welcomeRoutes() {
   const router = Router();
 
-  // Página lida no elevador, sem login. O QR só aponta pra cá.
-  router.get("/", (_req, res) => {
-    const page = getWelcome.get();
-    if (!page) return res.status(404).json({ message: "Página de boas-vindas ainda não foi configurada." });
-    res.json(page);
-  });
+  // Página pública do elevador desligada na descontinuação.
+  router.get("/", rejectPublicAccess);
 
   router.get("/qr", requireAuth, requireApproved, requireAdmin, async (_req, res) => {
     try {

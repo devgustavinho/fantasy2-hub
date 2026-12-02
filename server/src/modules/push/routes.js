@@ -28,7 +28,8 @@ const deleteByEndpoint = sqlite.prepare("DELETE FROM push_subscriptions WHERE en
 export function pushRoutes() {
   const router = Router();
 
-  router.get("/vapid-public-key", (_req, res) => {
+  // Antes era anônimo; agora exige sessão (Gustavo/logados ainda ativam push).
+  router.get("/vapid-public-key", requireAuth, (_req, res) => {
     res.json({ publicKey: env.VAPID_PUBLIC_KEY });
   });
 

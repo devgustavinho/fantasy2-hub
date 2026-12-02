@@ -1,7 +1,11 @@
 # Fantasy 2 Hub
 
-Hub do condomínio Fantasy 2. Primeiro módulo: pautas de assembleia — condôminos cadastram pautas,
-votam a favor/contra, comentam, e a administração marca quando uma pauta foi levada a uma assembleia.
+Hub do condomínio Fantasy 2 (acesso público **descontinuado** — ver
+`docs/RUNBOOK-DISCONTINUE-PUBLIC.md`). Mantenedores entram só pela rota oculta configurada em
+`VITE_HIDDEN_SIGNIN_PATH` no build do Cloudflare Pages.
+
+Historicamente: pautas de assembleia — condôminos cadastram pautas, votam a favor/contra,
+comentam, e a administração marca quando uma pauta foi levada a uma assembleia.
 
 ## Estrutura
 

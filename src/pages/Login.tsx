@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from "react";
-import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
 import type { PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
 import { Fingerprint } from "lucide-react";
+import { NoIndex } from "@/components/NoIndex";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { GradientBorderCard } from "@/components/ui/gradient-border-card";
@@ -120,6 +121,7 @@ export default function Login() {
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-brand-navy px-4">
+      <NoIndex />
       <div className="w-full max-w-sm space-y-6">
         <img src="/logo.png" alt="Fantasy 2 comunidade" className="mx-auto h-20 w-20 rounded-full object-cover" />
         <GradientBorderCard>
@@ -128,7 +130,7 @@ export default function Login() {
               <>
                 <CardHeader>
                   <CardTitle>Entrar</CardTitle>
-                  <CardDescription>Acesse o hub do condomínio Fantasy 2.</CardDescription>
+                  <CardDescription>Acesso restrito ao Fantasy 2 Hub.</CardDescription>
                 </CardHeader>
                 <CardContent>
                   <form onSubmit={handleEmailSubmit} className="space-y-4">
@@ -148,18 +150,6 @@ export default function Login() {
                       {checkingEmail ? "Verificando..." : "Continuar"}
                     </Button>
                   </form>
-
-                  <p className="mt-4 text-center text-sm text-muted-foreground">
-                    <Link to="/esqueci-senha" className="font-medium text-primary underline">
-                      Esqueci minha senha
-                    </Link>
-                  </p>
-                  <p className="mt-2 text-center text-sm text-muted-foreground">
-                    Ainda não tem conta?{" "}
-                    <Link to="/register" className="font-medium text-primary underline">
-                      Cadastre seu apartamento
-                    </Link>
-                  </p>
                 </CardContent>
               </>
             )}
@@ -216,11 +206,6 @@ export default function Login() {
                     <Button type="submit" className="w-full" disabled={loading}>
                       {loading ? "Entrando..." : "Entrar"}
                     </Button>
-                    <p className="text-center text-sm">
-                      <Link to="/esqueci-senha" className="font-medium text-primary underline">
-                        Esqueci minha senha
-                      </Link>
-                    </p>
                     <button
                       type="button"
                       className="w-full text-center text-xs text-muted-foreground underline"
