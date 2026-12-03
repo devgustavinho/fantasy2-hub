@@ -314,3 +314,32 @@ export function isFantasy2Group(chatId) {
   if (!configured) return false;
   return String(chatId) === configured || String(chatId).startsWith(configured.split("@")[0]);
 }
+
+/** Grupo de avisos da comunidade (`WAHA_ANNOUNCE_GROUP_ID`). Feature off se env vazia. */
+export function isAnnounceGroup(chatId) {
+  const configured = String(env.WAHA_ANNOUNCE_GROUP_ID || "").trim();
+  if (!configured) return false;
+  return String(chatId) === configured || String(chatId).startsWith(configured.split("@")[0]);
+}
+
+/**
+ * Gate puro do encaminhamento announce → moradores.
+ * Só `message` (não `message.any`), não fromMe, chat = announce configurado.
+ * @param {{ eventName: string, fromMe: boolean, chatId: string, announceGroupId?: string }} args
+ */
+export function shouldForwardAnnounce({
+  eventName,
+  fromMe,
+  chatId,
+  announceGroupId = env.WAHA_ANNOUNCE_GROUP_ID,
+}) {
+  const configured = String(announceGroupId || "").trim();
+  if (!configured) return false;
+  const match =
+    String(chatId) === configured ||
+    String(chatId).startsWith(configured.split("@")[0]);
+  if (!match) return false;
+  if (fromMe) return false;
+  if (String(eventName) !== "message") return false;
+  return true;
+}

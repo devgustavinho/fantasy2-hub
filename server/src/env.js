@@ -46,6 +46,12 @@ const schema = z.object({
   WAHA_BOT_LID: z.string().optional().default(""),
   /** JID do grupo Fantasy 2 (`…@g.us`). */
   WAHA_GROUP_ID: z.string().optional().default(""),
+  /**
+   * JID do grupo de avisos da comunidade (`…@g.us`, announce).
+   * Se setado, cada post novo é encaminhado para `WAHA_GROUP_ID`.
+   * Sem valor: feature desligada.
+   */
+  WAHA_ANNOUNCE_GROUP_ID: z.string().optional().default(""),
   WAHA_GROUP_NAME: z.string().optional().default("Fantasy 2"),
   /** CSV de números (só dígitos) autorizados a mandar "resumo". */
   WAHA_SUMMARY_ALLOWLIST: z.string().optional().default(""),

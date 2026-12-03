@@ -13,6 +13,7 @@ export function wahaRoutes() {
       configured: isWahaConfigured(),
       session: env.WAHA_SESSION || null,
       groupConfigured: Boolean(env.WAHA_GROUP_ID),
+      announceGroupConfigured: Boolean(String(env.WAHA_ANNOUNCE_GROUP_ID || "").trim()),
       botPhoneConfigured: Boolean(String(env.WAHA_BOT_PHONE || "").trim()),
       botLidConfigured: Boolean(String(env.WAHA_BOT_LID || "").trim()),
       summaryAllowlistConfigured: Boolean(String(env.WAHA_SUMMARY_ALLOWLIST || "").trim()),

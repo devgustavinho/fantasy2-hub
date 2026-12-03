@@ -105,6 +105,24 @@ complete manualmente via SSH: `node --env-file=.env src/db/migrate.js && node --
 src/db/seed-apartments.js && node --env-file=.env scripts/migrate-uploads-to-r2.js && sudo systemctl
 restart fantasy2-hub && node --env-file=.env scripts/rag-reindex.js`.
 
+### WAHA — encaminhar avisos da comunidade (opcional)
+
+`WAHA_ANNOUNCE_GROUP_ID` é **opcional** (default vazio = feature off). O deploy **não** puxa secrets
+do GitHub para o `.env` da VPS — depois do merge, adicione manualmente no
+`/home/fantasy2hub/fantasy2-hub/server/.env` e reinicie:
+
+```bash
+# JID do grupo announce da comunidade Fantasy 2 (bot precisa ser participante)
+WAHA_ANNOUNCE_GROUP_ID=120363291705402937@g.us
+# Destino = grupo de moradores (já usado pelo bot)
+# WAHA_GROUP_ID=120363204757962029@g.us
+```
+
+```bash
+sudo systemctl restart fantasy2-hub
+curl -s http://127.0.0.1:3100/waha/health | jq .announceGroupConfigured
+```
+
 Rode as migrations, o seed e crie o primeiro admin:
 
 ```bash

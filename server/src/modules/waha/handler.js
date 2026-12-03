@@ -1,20 +1,87 @@
 import { env } from "../../env.js";
 import { askCondo } from "../rag/ask.js";
 import { claimInboundMessage } from "./claim.js";
-import { sendText, isWahaConfigured } from "./client.js";
+import {
+  forwardMessage,
+  isWahaConfigured,
+  sendMediaFromUrl,
+  sendText,
+} from "./client.js";
 import { appendGroupMessage } from "./chatStore.js";
 import {
   isAddressedToBot,
+  isAnnounceGroup,
   isFantasy2Group,
   mentionMatchesBot,
   normalizeEvent,
   parseResumoCommand,
+  shouldForwardAnnounce,
   stripBotAddressing,
 } from "./detect.js";
 import { resolveBotLid, resolveLidToPhone } from "./lids.js";
 import { isAllowlisted, phonesMatch } from "./phones.js";
 import { quotaPayload, releaseWahaAskSlot, reserveWahaAskSlot } from "./quota.js";
 import { summarizeFantasy2Day } from "./summary.js";
+
+/**
+ * Encaminha post do grupo de avisos → grupo de moradores.
+ * Não entra em RAG/menção. Claim atômico evita reenvio em retry.
+ * @param {ReturnType<typeof normalizeEvent>} msg
+ * @param {string} eventName
+ */
+async function forwardAnnounceToResidents(msg, eventName) {
+  if (!shouldForwardAnnounce({ eventName, fromMe: msg.fromMe, chatId: msg.chatId })) {
+    if (msg.fromMe) return { skipped: "fromMe", action: "announce_forward" };
+    if (eventName === "message.any") {
+      return { skipped: "message.any_no_forward", action: "announce_forward" };
+    }
+    return { skipped: "announce_gate", action: "announce_forward" };
+  }
+
+  const dest = String(env.WAHA_GROUP_ID || "").trim();
+  if (!dest) {
+    console.info("[waha] announce skip: WAHA_GROUP_ID vazio");
+    return { skipped: "no_dest", action: "announce_forward" };
+  }
+
+  if (!claimInboundMessage(msg.id, "announce_forward")) {
+    return { skipped: "duplicate", action: "announce_forward" };
+  }
+
+  try {
+    await forwardMessage({ chatId: dest, messageId: msg.id });
+    return { ok: true, action: "announce_forward", via: "forward" };
+  } catch (fwdErr) {
+    console.warn("[waha] forwardMessage falhou, tentando fallback:", fwdErr.message);
+  }
+
+  try {
+    const media = msg.raw?.media;
+    const hasMediaUrl = Boolean(media?.url) || msg.hasMedia;
+    if (hasMediaUrl && media?.url) {
+      await sendMediaFromUrl({
+        chatId: dest,
+        media,
+        caption: msg.body || "",
+      });
+      return { ok: true, action: "announce_forward", via: "sendMedia" };
+    }
+
+    const text = msg.body?.trim()
+      ? msg.body
+      : msg.hasMedia
+        ? "(Aviso com mídia — não foi possível reenviar o arquivo automaticamente.)"
+        : "";
+    if (!text) {
+      return { ok: false, action: "announce_forward", error: "empty" };
+    }
+    await sendText({ chatId: dest, text });
+    return { ok: true, action: "announce_forward", via: "sendText" };
+  } catch (err) {
+    console.error("[waha] announce fallback falhou:", err);
+    return { ok: false, action: "announce_forward", error: err.message };
+  }
+}
 
 /**
  * Grupo: menção pode vir só como @lid (WhatsApp LID addressing).
@@ -82,6 +149,11 @@ export async function handleWahaEvent(event) {
       hasMedia: msg.hasMedia,
       raw: { id: msg.id, from: msg.chatId, participant: msg.senderJid },
     });
+  }
+
+  // Avisos da comunidade → grupo de moradores (fora do fluxo RAG/menção).
+  if (isAnnounceGroup(msg.chatId)) {
+    return forwardAnnounceToResidents(msg, name);
   }
 
   // Não responde às próprias mensagens.
