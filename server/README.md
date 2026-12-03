@@ -228,11 +228,12 @@ PDF do manual: `/documentos` (API `GET /docs/manual-do-proprietario`, morador ap
 
 | Peça | Detalhe |
 |---|---|
-| Env | `WAHA_ENABLED`, `WAHA_URL`, `WAHA_API_KEY`, `WAHA_SESSION`, `WAHA_BOT_PHONE`, `WAHA_BOT_LID` (opc.), `WAHA_GROUP_ID`, `WAHA_ANNOUNCE_GROUP_ID` (opc.), `WAHA_SUMMARY_ALLOWLIST`, … (ver `.env.example`) |
-| Grupão | `WAHA_GROUP_ID`: **silêncio total** — nenhuma resposta a mensagens recebidas (RAG, resumo, saudação, erro). Persistência do chat continua. Único envio nesse grupo = forward do announce |
+| Env | `WAHA_*` — ver `.env.example` (`WAHA_GROUP_SEND_ENABLED`, `WAHA_ANNOUNCE_FORWARD_TO`, …) |
+| Grupão | `WAHA_GROUP_ID`: **silêncio total** + guard de saída: nenhum `send*` a `@g.us` exceto forward announce. Persistência continua p/ resumos |
+| Guard | Kill switch `WAHA_GROUP_SEND_ENABLED`; rate limit 1/min e 5/h por grupo (+ alerta DM ao 1º da allowlist, dedupe 1h); redirect teste `WAHA_ANNOUNCE_FORWARD_TO` |
 | Ask | Só **DM** ao bot → `askCondo` + cota 5/24h por número (`waha_ask_log`) |
-| Avisos | Se `WAHA_ANNOUNCE_GROUP_ID` setado: post no announce → **1×** `forwardMessage` (fallback mídia/texto) para `WAHA_GROUP_ID`; **sem** follow-up/marcar todos; claim estável `announce:STANZA` |
-| Resumo | Mensagem `resumo` em **DM** só de números na allowlist → resume o chat do dia do Fantasy 2 |
+| Avisos | Se `WAHA_ANNOUNCE_GROUP_ID` setado: post no announce → **1×** forward (fallback) para `WAHA_GROUP_ID` ou `WAHA_ANNOUNCE_FORWARD_TO`; claim `announce:STANZA` |
+| Resumo | `resumo` em **DM** só de `WAHA_SUMMARY_ALLOWLIST` → responde **no mesmo DM** de quem pediu; lê o chat do grupão |
 | Store | SQLite por dia em `WAHA_CHAT_DATA_DIR`, retenção 7 dias |
 | Health | `GET /waha/health` |
 

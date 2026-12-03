@@ -117,10 +117,14 @@ WAHA_ANNOUNCE_GROUP_ID=120363291705402937@g.us
 # Destino = grupo de moradores (já usado pelo bot). Só encaminha o aviso (1×).
 # No grupão o bot NÃO responde nada (RAG/resumo/saudação) — só o forward.
 # WAHA_GROUP_ID=120363204757962029@g.us
+# Kill switch (corta todo envio a @g.us). Default true. Só restart após editar.
+WAHA_GROUP_SEND_ENABLED=true
+# Opcional: redirect de teste do forward
+# WAHA_ANNOUNCE_FORWARD_TO=120363…@g.us
 ```
 
-Sem env nova: após merge em `main`, o deploy automático (`deploy-server.yml`) reinicia o serviço.
-Só reinicie à mão se o deploy falhar ou se precisar só aplicar o comportamento já no disco:
+Após merge em `main`, o deploy automático (`deploy-server.yml`) reinicia o serviço.
+Para só aplicar kill switch / redirect: edite o `.env` na VPS e reinicie:
 
 ```bash
 sudo systemctl restart fantasy2-hub

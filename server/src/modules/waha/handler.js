@@ -24,9 +24,14 @@ import {
   shouldForwardAnnounce,
   stripBotAddressing,
 } from "./detect.js";
+import { PURPOSE_ANNOUNCE_FORWARD, resolveAnnounceForwardDest } from "./outbound.js";
 import { isAllowlisted } from "./phones.js";
 import { quotaPayload, releaseWahaAskSlot, reserveWahaAskSlot } from "./quota.js";
 import { summarizeFantasy2Day } from "./summary.js";
+
+function isOutboundBlocked(err) {
+  return err?.code === "WAHA_OUTBOUND_BLOCKED";
+}
 
 /** Grava id retornado pelo WAHA (forward/fallback) como announce_outbound. */
 function trackAnnounceSendResult(result) {
@@ -50,9 +55,9 @@ async function forwardAnnounceToResidents(msg, eventName) {
     return { skipped: "announce_gate", action: "announce_forward" };
   }
 
-  const dest = String(env.WAHA_GROUP_ID || "").trim();
+  const dest = resolveAnnounceForwardDest();
   if (!dest) {
-    console.info("[waha] announce skip: WAHA_GROUP_ID vazio");
+    console.info("[waha] announce skip: destino vazio (WAHA_GROUP_ID / FORWARD_TO)");
     return { skipped: "no_dest", action: "announce_forward" };
   }
 
@@ -66,12 +71,26 @@ async function forwardAnnounceToResidents(msg, eventName) {
     return { skipped: "duplicate", action: "announce_forward" };
   }
 
+  const purpose = PURPOSE_ANNOUNCE_FORWARD;
+
   try {
-    const fwd = await forwardMessage({ chatId: dest, messageId: msg.id });
+    const fwd = await forwardMessage({ chatId: dest, messageId: msg.id, purpose });
     trackAnnounceSendResult(fwd);
-    console.info("[waha] announce forwarded", { via: "forward", dest, claimKey });
+    console.info("[waha] announce forwarded", { via: "forward", claimKey });
     return { ok: true, action: "announce_forward", via: "forward" };
   } catch (fwdErr) {
+    if (isOutboundBlocked(fwdErr)) {
+      // Kill switch / rate limit / guard: não tenta fallback (evita flood).
+      releaseInboundClaim(claimKey);
+      console.warn("[waha] announce blocked by outbound guard", {
+        reason: fwdErr.reason,
+        claimKey,
+      });
+      return {
+        skipped: fwdErr.reason || "outbound_blocked",
+        action: "announce_forward",
+      };
+    }
     console.warn("[waha] forwardMessage falhou, tentando fallback:", fwdErr.message);
   }
 
@@ -83,9 +102,10 @@ async function forwardAnnounceToResidents(msg, eventName) {
         chatId: dest,
         media,
         caption: msg.body || "",
+        purpose,
       });
       trackAnnounceSendResult(sent);
-      console.info("[waha] announce forwarded", { via: "sendMedia", dest, claimKey });
+      console.info("[waha] announce forwarded", { via: "sendMedia", claimKey });
       return { ok: true, action: "announce_forward", via: "sendMedia" };
     }
 
@@ -99,12 +119,16 @@ async function forwardAnnounceToResidents(msg, eventName) {
       console.warn("[waha] announce fallback empty — claim liberado", { claimKey });
       return { ok: false, action: "announce_forward", error: "empty" };
     }
-    const sent = await sendText({ chatId: dest, text });
+    const sent = await sendText({ chatId: dest, text, purpose });
     trackAnnounceSendResult(sent);
-    console.info("[waha] announce forwarded", { via: "sendText", dest, claimKey });
+    console.info("[waha] announce forwarded", { via: "sendText", claimKey });
     return { ok: true, action: "announce_forward", via: "sendText" };
   } catch (err) {
     releaseInboundClaim(claimKey);
+    if (isOutboundBlocked(err)) {
+      console.warn("[waha] announce fallback blocked", { reason: err.reason, claimKey });
+      return { skipped: err.reason || "outbound_blocked", action: "announce_forward" };
+    }
     console.error("[waha] announce fallback falhou (claim liberado):", err.message);
     return { ok: false, action: "announce_forward", error: err.message };
   }
@@ -204,6 +228,7 @@ export async function handleWahaEvent(event) {
         chatId: msg.chatId,
         text: summary.text,
         replyTo: msg.id,
+        purpose: "dm",
       });
       return {
         ok: true,
@@ -216,6 +241,7 @@ export async function handleWahaEvent(event) {
         chatId: msg.chatId,
         text: err.message || "Não consegui gerar o resumo agora.",
         replyTo: msg.id,
+        purpose: "dm",
       }).catch(() => {});
       return { ok: false, action: "resumo", error: err.message };
     }
@@ -231,6 +257,7 @@ export async function handleWahaEvent(event) {
       chatId: msg.chatId,
       text: "Me manda uma pergunta sobre o condomínio (ex.: horário da academia?).",
       replyTo: msg.id,
+      purpose: "dm",
     }).catch(() => {});
     return { skipped: "short" };
   }
@@ -261,6 +288,7 @@ export async function handleWahaEvent(event) {
       chatId: msg.chatId,
       text,
       replyTo: msg.id,
+      purpose: "dm",
     });
     return { ok: true, action: "ask", remaining: quota.remaining };
   } catch (err) {
@@ -270,6 +298,7 @@ export async function handleWahaEvent(event) {
       chatId: msg.chatId,
       text,
       replyTo: msg.id,
+      purpose: "dm",
     }).catch(() => {});
     return { ok: false, action: "ask", error: err.message, status: err.status };
   }

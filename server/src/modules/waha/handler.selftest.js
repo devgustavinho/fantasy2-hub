@@ -283,4 +283,14 @@ assert(
   "DM → RAG ok",
 );
 
+const { resolveAnnounceForwardDest } = await import("./outbound.js");
+assert(
+  resolveAnnounceForwardDest(RESIDENTS, "") === RESIDENTS,
+  "forward dest padrão = grupão",
+);
+assert(
+  resolveAnnounceForwardDest(RESIDENTS, "120363000@g.us") === "120363000@g.us",
+  "forward dest redirect teste",
+);
+
 console.log("waha handler.selftest: ok");
