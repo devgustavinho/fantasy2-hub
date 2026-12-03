@@ -194,8 +194,8 @@ export async function handleWahaEvent(event) {
     return { skipped: "message.any_no_reply", stored: storedGroup };
   }
 
-  // Grupo geral de moradores: NUNCA responde (RAG/resumo/saudação/erro).
-  // Único envio permitido nesse chat é o forward do announce (acima).
+  // Grupo geral: NUNCA responde — nem @menção, nem reply a msg do bot,
+  // nem resumo/RAG/saudação/erro. Único envio = forward do announce (acima).
   if (storedGroup || !mayReplyInChat(msg.chatId)) {
     console.info("[waha] skip residents_group_silent", { chatId: msg.chatId });
     return { skipped: "residents_group_silent", stored: storedGroup };
