@@ -213,7 +213,8 @@ assert(
 );
 
 /**
- * Simula o que o handler pode *enviar* após gates (sem WAHA).
+ * Espelha a ordem do handler: announce forward OU silêncio no grupão
+ * (mesmo com @menção / reply ao bot) OU reply só em DM.
  * @returns {string[]} ações de envio
  */
 function outboundActionsForInbound({
@@ -222,6 +223,8 @@ function outboundActionsForInbound({
   fromMe = false,
   isAnnounceChat = false,
   body = "",
+  mentionIds = [],
+  replyToFromMe = false,
   residentsGroupId = RESIDENTS,
 }) {
   const sends = [];
@@ -231,7 +234,23 @@ function outboundActionsForInbound({
     sends.push("announce_forward");
     return sends;
   }
+  // Gate do grupão ANTES de qualquer isAddressedToBot / RAG / resumo.
   if (!mayReplyInChat(chatId, residentsGroupId)) return sends;
+
+  const addressed = isAddressedToBot({
+    fromMe: false,
+    isGroup: String(chatId).endsWith("@g.us"),
+    body,
+    mentionIds,
+    botPhone: bot,
+    meId,
+    replyTo: replyToFromMe ? { fromMe: true, id: "true_x_Y" } : null,
+  });
+  // Em DM o handler não exige menção; em outro grupo exigiria — mas
+  // mayReplyInChat já bloqueou o Fantasy 2 acima.
+  const isDm = !String(chatId).endsWith("@g.us");
+  if (!isDm && !addressed) return sends;
+
   if (String(body).toLowerCase().startsWith("resumo")) {
     sends.push("resumo");
     return sends;
@@ -245,8 +264,40 @@ assert(
   outboundActionsForInbound({
     chatId: RESIDENTS,
     body: "@bot horário da academia?",
+    mentionIds: [meId],
   }).length === 0,
-  "msg no grupão → zero envios",
+  "grupão + @menção ao bot → zero envios (sem RAG)",
+);
+assert(
+  isAddressedToBot({
+    fromMe: false,
+    isGroup: true,
+    body: `@${bot} horário?`,
+    mentionIds: [meId],
+    botPhone: bot,
+    meId,
+  }) === true,
+  "premissa: menção real endereça o bot",
+);
+assert(
+  outboundActionsForInbound({
+    chatId: RESIDENTS,
+    body: "e esse aviso?",
+    replyToFromMe: true,
+  }).length === 0,
+  "grupão + reply a msg do bot → zero envios (sem RAG)",
+);
+assert(
+  isAddressedToBot({
+    fromMe: false,
+    isGroup: true,
+    body: "e esse aviso?",
+    mentionIds: [],
+    botPhone: bot,
+    meId,
+    replyTo: { fromMe: true, id: "true_x_Y" },
+  }) === true,
+  "premissa: reply ao bot endereça",
 );
 assert(
   outboundActionsForInbound({
@@ -281,6 +332,37 @@ assert(
     body: "horário da academia?",
   }).includes("ask"),
   "DM → RAG ok",
+);
+
+// Guard de saída: mesmo path bugado não manda texto ao @g.us
+const {
+  evaluateOutboundGate,
+  PURPOSE_ANNOUNCE_FORWARD,
+  resolveAnnounceForwardDest,
+} = await import("./outbound.js");
+assert(
+  evaluateOutboundGate({
+    chatId: RESIDENTS,
+    purpose: "dm",
+    kind: "sendText",
+  }).ok === false,
+  "guard: sendText dm→grupão bloqueado",
+);
+assert(
+  evaluateOutboundGate({
+    chatId: RESIDENTS,
+    purpose: PURPOSE_ANNOUNCE_FORWARD,
+    kind: "forwardMessage",
+  }).ok === true,
+  "guard: só announce_forward no grupão",
+);
+assert(
+  resolveAnnounceForwardDest(RESIDENTS, "") === RESIDENTS,
+  "forward dest padrão = grupão",
+);
+assert(
+  resolveAnnounceForwardDest(RESIDENTS, "120363000@g.us") === "120363000@g.us",
+  "forward dest redirect teste",
 );
 
 console.log("waha handler.selftest: ok");

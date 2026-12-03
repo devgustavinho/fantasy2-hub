@@ -52,8 +52,22 @@ const schema = z.object({
    * (sem follow-up / marcar todos). Sem valor: feature desligada.
    */
   WAHA_ANNOUNCE_GROUP_ID: z.string().optional().default(""),
+  /**
+   * Kill switch de envios a grupos (`@g.us`). `false` corta forward + qualquer
+   * outro path. Default true. Editar `.env` + restart (sem redeploy).
+   */
+  WAHA_GROUP_SEND_ENABLED: z
+    .string()
+    .optional()
+    .default("true")
+    .transform((v) => ["1", "true", "yes", "on"].includes(String(v).trim().toLowerCase())),
+  /**
+   * Redirect opcional do forward (modo teste). Se setado, o aviso vai para
+   * este JID em vez de `WAHA_GROUP_ID`.
+   */
+  WAHA_ANNOUNCE_FORWARD_TO: z.string().optional().default(""),
   WAHA_GROUP_NAME: z.string().optional().default("Fantasy 2"),
-  /** CSV de números (só dígitos) autorizados a mandar "resumo". */
+  /** CSV de números (só dígitos) autorizados a mandar "resumo" (só DM). */
   WAHA_SUMMARY_ALLOWLIST: z.string().optional().default(""),
   /** Se setado, exige header X-Webhook-Secret no POST /waha/webhook. */
   WAHA_WEBHOOK_SECRET: z.string().optional().default(""),
