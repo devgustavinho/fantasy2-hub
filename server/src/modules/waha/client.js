@@ -48,17 +48,52 @@ export async function wahaFetch(path, { method = "GET", body } = {}) {
   return data;
 }
 
+/** Texto PT do follow-up que marca todos após encaminhar aviso. */
+export const ANNOUNCE_MENTION_ALL_TEXT = "Aviso acima — atenção, moradores.";
+
 /**
- * @param {{ chatId: string, text: string, replyTo?: string | null }} args
+ * Monta o body de `POST /api/sendText` (puro — selftests).
+ * WAHA: `mentions: ["all"]` marca todos no grupo (bot precisa ser admin).
+ * @param {{ session: string, chatId: string, text: string, replyTo?: string | null, mentions?: string[] | null }} args
  */
-export async function sendText({ chatId, text, replyTo = null }) {
-  const body = {
+export function buildSendTextBody({
+  session,
+  chatId,
+  text,
+  replyTo = null,
+  mentions = null,
+}) {
+  const body = { session, chatId, text };
+  if (replyTo) body.reply_to = replyTo;
+  if (Array.isArray(mentions) && mentions.length > 0) {
+    body.mentions = mentions;
+  }
+  return body;
+}
+
+/**
+ * @param {{ chatId: string, text: string, replyTo?: string | null, mentions?: string[] | null }} args
+ */
+export async function sendText({ chatId, text, replyTo = null, mentions = null }) {
+  const body = buildSendTextBody({
     session: env.WAHA_SESSION,
     chatId,
     text,
-  };
-  if (replyTo) body.reply_to = replyTo;
+    replyTo,
+    mentions,
+  });
   return wahaFetch("/api/sendText", { method: "POST", body });
+}
+
+/**
+ * Follow-up no grupo de moradores: menciona todos (`mentions: ["all"]`).
+ * @param {{ chatId: string, text?: string }} args
+ */
+export async function sendMentionAll({
+  chatId,
+  text = ANNOUNCE_MENTION_ALL_TEXT,
+}) {
+  return sendText({ chatId, text, mentions: ["all"] });
 }
 
 /**

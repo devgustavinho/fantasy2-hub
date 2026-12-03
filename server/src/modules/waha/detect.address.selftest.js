@@ -2,7 +2,8 @@
  * Smoke puro: node src/modules/waha/detect.address.selftest.js
  *
  * Garante que o bot no grupo só responde a menção explícita no payload
- * (mentionedIds / @lid / reply / @telefone), nunca à palavra "bot" no texto.
+ * (mentionedIds / @lid / reply / @telefone), nunca à palavra "bot" no texto
+ * nem a @all/@todos (expansão que inclui o bot).
  */
 function stubEnv() {
   const defaults = {
@@ -31,6 +32,7 @@ const {
   bodyMentionsBotPhone,
   extractMentionIds,
   isAddressedToBot,
+  isEveryoneMention,
   mentionMatchesBot,
   stripBotAddressing,
 } = await import("./detect.js");
@@ -174,6 +176,26 @@ assert(
 assert(
   isAddressedToBot({ ...base, fromMe: true, mentionIds: [`${bot}@c.us`] }) === false,
   "fromMe → nunca",
+);
+
+// @all / @todos: bot entra na lista expandida, mas não é pergunta ao bot
+assert(isEveryoneMention({ body: "@todos aviso", mentionIds: [] }) === true, "isEveryone @todos");
+assert(
+  isAddressedToBot({
+    ...base,
+    body: "@all leiam",
+    mentionIds: [`${bot}@c.us`, "5585111111111@c.us"],
+  }) === false,
+  "@all com bot na lista → NÃO endereça (não é RAG)",
+);
+assert(
+  isAddressedToBot({
+    ...base,
+    body: "@todos",
+    mentionIds: [],
+    replyTo: { fromMe: true, participant: meId },
+  }) === true,
+  "@todos + reply ao bot → endereça",
 );
 
 assert(
