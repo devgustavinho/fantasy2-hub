@@ -28,6 +28,10 @@ const pruneClaims = sqlite.prepare(`
   DELETE FROM waha_inbound_claims WHERE claimed_at < ?
 `);
 
+const deleteClaim = sqlite.prepare(`
+  DELETE FROM waha_inbound_claims WHERE message_id = ?
+`);
+
 function pruneOldClaims() {
   pruneClaims.run(new Date(Date.now() - CLAIM_RETENTION_MS).toISOString());
 }
@@ -50,7 +54,17 @@ export function claimInboundMessage(messageId, action = null) {
 }
 
 /**
- * Marca id de mensagem enviada pelo fluxo announce (forward / fallback / @all)
+ * Libera claim após falha do forward (ex.: empty) para permitir retry.
+ * @param {string} messageId
+ */
+export function releaseInboundClaim(messageId) {
+  const id = String(messageId || "").trim();
+  if (!id) return false;
+  return deleteClaim.run(id).changes > 0;
+}
+
+/**
+ * Marca id de mensagem encaminhada (announce → moradores)
  * para o RAG não responder a ela nem a replies nela.
  * @param {string} messageId
  */

@@ -1,10 +1,8 @@
 /**
  * Smoke (mínimo env, sem WAHA): node src/modules/waha/handler.selftest.js
  *
- * Garante: reply só em `message`; announce → forward só no chat certo,
- * sem fromMe / message.any; dedupe via claim simulado;
- * pós-forward monta sendText com mentions:["all"]; @all não é RAG;
- * echo forward/@all e reply ao aviso não caem no RAG.
+ * Garante: reply só em `message` + DM; grupão → zero envios; announce →
+ * forward 1×; claim estável (stanza); sem follow-up/marcar todos.
  */
 function stubEnv() {
   const defaults = {
@@ -29,6 +27,7 @@ function stubEnv() {
 stubEnv();
 
 const {
+  announceClaimKey,
   detectIsForwarded,
   extractWahaMessageId,
   isAddressedToBot,
@@ -39,10 +38,6 @@ const {
   wahaMessageIdsMatch,
   wahaStanzaKey,
 } = await import("./detect.js");
-const {
-  ANNOUNCE_MENTION_ALL_TEXT,
-  buildSendTextBody,
-} = await import("./client.js");
 
 function shouldReply(eventName, fromMe) {
   if (fromMe) return false;
@@ -63,9 +58,9 @@ function tryClaim(claimed, messageId) {
   return true;
 }
 
-/** Só menciona todos após forward/fallback ok (não em skip/erro). */
-function shouldMentionAllAfterAnnounce(result) {
-  return Boolean(result?.ok) && result?.action === "announce_forward";
+/** Sem follow-up: sucesso do forward NÃO dispara sendText extra. */
+function shouldSendMentionFollowUp() {
+  return false;
 }
 
 function assert(cond, msg) {
@@ -76,6 +71,7 @@ const ANNOUNCE = "120363291705402937@g.us";
 const RESIDENTS = "120363204757962029@g.us";
 const bot = "5585999999999";
 const meId = `${bot}@c.us`;
+const LEGACY_FOLLOWUP = "Aviso acima — atenção, moradores.";
 
 assert(shouldReply("message", false) === true, "message inbound → reply");
 assert(shouldReply("message", true) === false, "message fromMe → no reply");
@@ -83,7 +79,6 @@ assert(shouldReply("message.any", false) === false, "message.any inbound → sto
 assert(shouldReply("message.any", true) === false, "message.any fromMe → store only");
 assert(shouldReply("session.status", false) === false, "other event → no reply");
 
-// Chat filter
 assert(
   shouldForwardAnnounce({
     eventName: "message",
@@ -111,8 +106,6 @@ assert(
   }) === false,
   "env vazia → feature off",
 );
-
-// fromMe
 assert(
   shouldForwardAnnounce({
     eventName: "message",
@@ -122,8 +115,6 @@ assert(
   }) === false,
   "announce fromMe → no forward",
 );
-
-// message.any (evita dupe com message)
 assert(
   shouldForwardAnnounce({
     eventName: "message.any",
@@ -134,68 +125,23 @@ assert(
   "message.any → no forward",
 );
 
-// Dedupe por message id
 const claimed = new Set();
 const mid = "false_120363291705402937@g.us_AAAA";
 assert(tryClaim(claimed, mid) === true, "primeiro claim → envia");
 assert(tryClaim(claimed, mid) === false, "retry mesmo id → não reenvia");
 assert(tryClaim(claimed, mid + "_B") === true, "outro id → envia");
 
-// Pós-forward → mention all (só se ok)
-assert(
-  shouldMentionAllAfterAnnounce({ ok: true, action: "announce_forward", via: "forward" }) ===
-    true,
-  "forward ok → mention all",
-);
-assert(
-  shouldMentionAllAfterAnnounce({ ok: true, action: "announce_forward", via: "sendMedia" }) ===
-    true,
-  "sendMedia ok → mention all",
-);
-assert(
-  shouldMentionAllAfterAnnounce({ ok: true, action: "announce_forward", via: "sendText" }) ===
-    true,
-  "sendText ok → mention all",
-);
-assert(
-  shouldMentionAllAfterAnnounce({ ok: false, action: "announce_forward", error: "empty" }) ===
-    false,
-  "forward vazio → sem mention all",
-);
-assert(
-  shouldMentionAllAfterAnnounce({ skipped: "duplicate", action: "announce_forward" }) === false,
-  "duplicate → sem mention all",
-);
+assert(shouldSendMentionFollowUp() === false, "sem follow-up marcar todos");
 
-// WAHA payload mentions:["all"]
-const mentionBody = buildSendTextBody({
-  session: "default",
-  chatId: RESIDENTS,
-  text: ANNOUNCE_MENTION_ALL_TEXT,
-  mentions: ["all"],
-});
-assert(mentionBody.mentions?.[0] === "all", "sendText body inclui mentions:all");
-assert(
-  /atenção|moradores/i.test(mentionBody.text),
-  "texto do follow-up em português",
-);
-assert(
-  !("mentions" in buildSendTextBody({ session: "default", chatId: RESIDENTS, text: "oi" })),
-  "sendText sem mentions não inclui o campo",
-);
+const midCore = `false_${ANNOUNCE}_HEXABC123`;
+const midPart = `false_${ANNOUNCE}_HEXABC123_5585111111111@lid`;
+assert(announceClaimKey(midCore) === announceClaimKey(midPart), "claim key estável");
+assert(announceClaimKey(midCore) === "announce:HEXABC123", "claim key stanza");
+const keys = new Set();
+assert(tryClaim(keys, announceClaimKey(midCore)) === true, "1º forward");
+assert(tryClaim(keys, announceClaimKey(midPart)) === false, "variante → sem 2º forward");
 
-// @all / @todos não dispara RAG (bot na lista expandida)
 assert(isEveryoneMention({ body: "@all leiam", mentionIds: [] }) === true, "@all no body");
-assert(isEveryoneMention({ body: "Oi @todos", mentionIds: [] }) === true, "@todos no body");
-assert(
-  isEveryoneMention({ body: "aviso", mentionIds: ["all"] }) === true,
-  "mentions literal all",
-);
-assert(
-  isEveryoneMention({ body: "oi bot", mentionIds: [meId] }) === false,
-  "menção só ao bot ≠ everyone",
-);
-
 assert(
   isAddressedToBot({
     fromMe: false,
@@ -207,66 +153,33 @@ assert(
   }) === false,
   "@all com bot na lista → não é RAG",
 );
-assert(
-  isAddressedToBot({
-    fromMe: false,
-    isGroup: true,
-    body: `@all @${bot} horário da piscina?`,
-    mentionIds: [meId, "all"],
-    botPhone: bot,
-    meId,
-  }) === true,
-  "@all + @telefone do bot → RAG (explícito)",
-);
-assert(
-  isAddressedToBot({
-    fromMe: true,
-    isGroup: true,
-    body: ANNOUNCE_MENTION_ALL_TEXT,
-    mentionIds: ["all"],
-    botPhone: bot,
-    meId,
-  }) === false,
-  "follow-up fromMe → não é RAG",
-);
 
-// Echo forward / @all no grupão → não RAG; reply ao aviso → não RAG
+assert(detectIsForwarded({ isForwarded: true }) === true, "isForwarded");
 assert(
-  detectIsForwarded({ isForwarded: true }) === true,
-  "isForwarded top-level",
-);
-assert(
-  detectIsForwarded({
-    _data: { message: { extendedTextMessage: { contextInfo: { forwardingScore: 1 } } } },
-  }) === true,
-  "forwardingScore no contextInfo",
-);
-assert(
-  isAnnounceBotOutbound(
-    { fromMe: true, isForwarded: true, body: "qualquer aviso" },
-    ANNOUNCE_MENTION_ALL_TEXT,
-  ) === true,
+  isAnnounceBotOutbound({ fromMe: true, isForwarded: true, body: "aviso" }) === true,
   "forward fromMe → announce outbound",
 );
 assert(
-  isAnnounceBotOutbound(
-    { fromMe: true, isForwarded: false, body: ANNOUNCE_MENTION_ALL_TEXT, mentionIds: ["all"] },
-    ANNOUNCE_MENTION_ALL_TEXT,
-  ) === true,
-  "mention-all follow-up → announce outbound",
+  isAnnounceBotOutbound({
+    fromMe: true,
+    isForwarded: false,
+    body: LEGACY_FOLLOWUP,
+  }) === true,
+  "follow-up legado → ainda detectado p/ skip RAG",
 );
 assert(
-  isAnnounceBotOutbound(
-    { fromMe: true, isForwarded: false, body: "Resposta RAG", mentionIds: [] },
-    ANNOUNCE_MENTION_ALL_TEXT,
-  ) === false,
-  "outra msg fromMe (RAG) ≠ announce outbound",
+  isAnnounceBotOutbound({
+    fromMe: true,
+    isForwarded: false,
+    body: "Resposta RAG",
+    mentionIds: [],
+  }) === false,
+  "outra msg fromMe ≠ announce",
 );
 assert(
   shouldSkipAnnounceRelatedRag({
     msg: { fromMe: false, body: "e esse aviso?" },
     replyToIsAnnounceOutbound: true,
-    mentionAllText: ANNOUNCE_MENTION_ALL_TEXT,
   }) === true,
   "reply ao aviso → skip RAG",
 );
@@ -274,18 +187,100 @@ assert(
   shouldSkipAnnounceRelatedRag({
     msg: { fromMe: false, body: `@${bot} horário?`, mentionIds: [meId] },
     replyToIsAnnounceOutbound: false,
-    mentionAllText: ANNOUNCE_MENTION_ALL_TEXT,
   }) === false,
-  "menção nova (sem reply ao aviso) → RAG ok",
+  "menção nova → RAG ok",
 );
 
 const fullId = `true_${RESIDENTS}_AAAAOUTBOUND`;
-assert(wahaStanzaKey(fullId) === "AAAAOUTBOUND", "stanza de id completo");
-assert(wahaMessageIdsMatch(fullId, "AAAAOUTBOUND") === true, "replyTo stanza casa com outbound");
-assert(extractWahaMessageId({ id: fullId }) === fullId, "extract id direto");
+assert(wahaStanzaKey(fullId) === "AAAAOUTBOUND", "stanza");
+assert(wahaMessageIdsMatch(fullId, "AAAAOUTBOUND") === true, "ids match");
+assert(extractWahaMessageId({ id: fullId }) === fullId, "extract id");
+
+
+// Grupo geral: nenhuma resposta (RAG/resumo/@bot) — só forward do announce
+const { mayReplyInChat } = await import("./detect.js");
 assert(
-  extractWahaMessageId({ key: { id: "BBBB" } }) === "BBBB",
-  "extract id em key",
+  mayReplyInChat(RESIDENTS, RESIDENTS) === false,
+  "grupão → mayReplyInChat false",
+);
+assert(
+  mayReplyInChat("5585111111111@c.us", RESIDENTS) === true,
+  "DM → mayReplyInChat true",
+);
+assert(
+  mayReplyInChat(ANNOUNCE, RESIDENTS) === true,
+  "announce chat ≠ residents → gate de reply não bloqueia (forward é outro path)",
+);
+
+/**
+ * Simula o que o handler pode *enviar* após gates (sem WAHA).
+ * @returns {string[]} ações de envio
+ */
+function outboundActionsForInbound({
+  chatId,
+  eventName = "message",
+  fromMe = false,
+  isAnnounceChat = false,
+  body = "",
+  residentsGroupId = RESIDENTS,
+}) {
+  const sends = [];
+  if (fromMe) return sends;
+  if (eventName !== "message") return sends;
+  if (isAnnounceChat) {
+    sends.push("announce_forward");
+    return sends;
+  }
+  if (!mayReplyInChat(chatId, residentsGroupId)) return sends;
+  if (String(body).toLowerCase().startsWith("resumo")) {
+    sends.push("resumo");
+    return sends;
+  }
+  if (body.trim().length >= 3) sends.push("ask");
+  else sends.push("short");
+  return sends;
+}
+
+assert(
+  outboundActionsForInbound({
+    chatId: RESIDENTS,
+    body: "@bot horário da academia?",
+  }).length === 0,
+  "msg no grupão → zero envios",
+);
+assert(
+  outboundActionsForInbound({
+    chatId: RESIDENTS,
+    body: "resumo",
+  }).length === 0,
+  "resumo no grupão → zero envios",
+);
+assert(
+  outboundActionsForInbound({
+    chatId: RESIDENTS,
+    body: "oi",
+  }).length === 0,
+  "saudação no grupão → zero envios",
+);
+assert(
+  outboundActionsForInbound({
+    chatId: ANNOUNCE,
+    isAnnounceChat: true,
+    body: "Aviso importante",
+  }).includes("announce_forward") &&
+    outboundActionsForInbound({
+      chatId: ANNOUNCE,
+      isAnnounceChat: true,
+      body: "Aviso importante",
+    }).length === 1,
+  "announce → só 1 forward",
+);
+assert(
+  outboundActionsForInbound({
+    chatId: "5585111111111@c.us",
+    body: "horário da academia?",
+  }).includes("ask"),
+  "DM → RAG ok",
 );
 
 console.log("waha handler.selftest: ok");

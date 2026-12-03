@@ -109,6 +109,23 @@ export function wahaStanzaKey(messageId) {
 }
 
 /**
+ * Chave estável p/ dedupe do encaminhamento: ignora sufixo de participant
+ * (`false_g@g.us_STANZA` vs `false_g@g.us_STANZA_5585@lid`).
+ * @param {string} messageId
+ */
+export function announceClaimKey(messageId) {
+  const id = String(messageId || "").trim();
+  if (!id) return "";
+  const m = id.match(
+    /^(?:true|false)_[^_\s]+@(?:g\.us|newsletter)_([A-Za-z0-9]+)/i,
+  );
+  if (m) return `announce:${m[1]}`;
+  const stanza = wahaStanzaKey(id);
+  const core = String(stanza).split("_")[0] || stanza || id;
+  return `announce:${core}`;
+}
+
+/**
  * Compara ids WAHA completos ou stanza do replyTo.
  * @param {string} a
  * @param {string} b
@@ -121,7 +138,8 @@ export function wahaMessageIdsMatch(a, b) {
   if (left.endsWith(`_${right}`) || right.endsWith(`_${left}`)) return true;
   const ka = wahaStanzaKey(left);
   const kb = wahaStanzaKey(right);
-  return Boolean(ka && kb && ka === kb);
+  if (ka && kb && ka === kb) return true;
+  return announceClaimKey(left) === announceClaimKey(right);
 }
 
 function extractReplyTo(payload) {
@@ -405,6 +423,20 @@ export function isFantasy2Group(chatId) {
   return String(chatId) === configured || String(chatId).startsWith(configured.split("@")[0]);
 }
 
+/**
+ * O bot pode *responder* neste chat? Grupo geral de moradores = não
+ * (só recebe forward do announce; RAG/resumo/saudação só em DM).
+ * @param {string} chatId
+ * @param {string} [residentsGroupId]
+ */
+export function mayReplyInChat(chatId, residentsGroupId = env.WAHA_GROUP_ID) {
+  const configured = String(residentsGroupId || "").trim();
+  if (!configured) return true;
+  const id = String(chatId || "");
+  if (id === configured || id.startsWith(configured.split("@")[0])) return false;
+  return true;
+}
+
 /** Grupo de avisos da comunidade (`WAHA_ANNOUNCE_GROUP_ID`). Feature off se env vazia. */
 export function isAnnounceGroup(chatId) {
   const configured = String(env.WAHA_ANNOUNCE_GROUP_ID || "").trim();
@@ -434,16 +466,17 @@ export function shouldForwardAnnounce({
   return true;
 }
 
+/** Texto legado do follow-up #78 (não enviamos mais) — só p/ skip RAG em msgs antigas. */
+const LEGACY_ANNOUNCE_FOLLOWUP = "Aviso acima — atenção, moradores.";
+
 /**
- * Echo no grupão do forward/@all do bot (sem DB).
+ * Echo no grupão do forward do bot (sem DB). Inclui follow-up legado do #78.
  * @param {{ fromMe?: boolean, isForwarded?: boolean, body?: string, mentionIds?: string[] }} msg
- * @param {string} mentionAllText
  */
-export function isAnnounceBotOutbound(msg, mentionAllText) {
+export function isAnnounceBotOutbound(msg) {
   if (!msg?.fromMe) return false;
   if (msg.isForwarded) return true;
-  const text = String(mentionAllText || "").trim();
-  if (text && String(msg.body || "").trim() === text) return true;
+  if (String(msg.body || "").trim() === LEGACY_ANNOUNCE_FOLLOWUP) return true;
   if ((msg.mentionIds || []).some((m) => String(m).trim().toLowerCase() === "all")) {
     return true;
   }
@@ -453,14 +486,13 @@ export function isAnnounceBotOutbound(msg, mentionAllText) {
 /**
  * Inbound no grupão ligado ao fluxo announce: o próprio outbound ou reply nele.
  * Zero RAG/menção nesses casos.
- * @param {{ msg: object, replyToIsAnnounceOutbound?: boolean, mentionAllText?: string }} args
+ * @param {{ msg: object, replyToIsAnnounceOutbound?: boolean }} args
  */
 export function shouldSkipAnnounceRelatedRag({
   msg,
   replyToIsAnnounceOutbound = false,
-  mentionAllText = "",
 }) {
   if (replyToIsAnnounceOutbound) return true;
-  if (isAnnounceBotOutbound(msg, mentionAllText)) return true;
+  if (isAnnounceBotOutbound(msg)) return true;
   return false;
 }

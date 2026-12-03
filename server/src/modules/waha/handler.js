@@ -2,37 +2,33 @@ import { env } from "../../env.js";
 import { askCondo } from "../rag/ask.js";
 import {
   claimInboundMessage,
-  isAnnounceOutbound,
+  releaseInboundClaim,
   rememberAnnounceOutbound,
 } from "./claim.js";
 import {
-  ANNOUNCE_MENTION_ALL_TEXT,
   forwardMessage,
   isWahaConfigured,
   sendMediaFromUrl,
-  sendMentionAll,
   sendText,
 } from "./client.js";
 import { appendGroupMessage } from "./chatStore.js";
 import {
+  announceClaimKey,
   extractWahaMessageId,
-  isAddressedToBot,
   isAnnounceBotOutbound,
   isAnnounceGroup,
   isFantasy2Group,
-  mentionMatchesBot,
+  mayReplyInChat,
   normalizeEvent,
   parseResumoCommand,
   shouldForwardAnnounce,
-  shouldSkipAnnounceRelatedRag,
   stripBotAddressing,
 } from "./detect.js";
-import { resolveBotLid, resolveLidToPhone } from "./lids.js";
-import { isAllowlisted, phonesMatch } from "./phones.js";
+import { isAllowlisted } from "./phones.js";
 import { quotaPayload, releaseWahaAskSlot, reserveWahaAskSlot } from "./quota.js";
 import { summarizeFantasy2Day } from "./summary.js";
 
-/** Grava id retornado pelo WAHA (forward/send) como announce_outbound. */
+/** Grava id retornado pelo WAHA (forward/fallback) como announce_outbound. */
 function trackAnnounceSendResult(result) {
   const mid = extractWahaMessageId(result);
   if (mid) rememberAnnounceOutbound(mid);
@@ -40,31 +36,8 @@ function trackAnnounceSendResult(result) {
 }
 
 /**
- * Após encaminhar com sucesso: marca todos no grupo de moradores.
- * Falha do @all não desfaz o forward (só log + flag).
- * @param {string} dest
- * @param {string} via
- */
-async function afterAnnounceForwarded(dest, via) {
-  try {
-    const sent = await sendMentionAll({ chatId: dest });
-    trackAnnounceSendResult(sent);
-    return { ok: true, action: "announce_forward", via, mentionedAll: true };
-  } catch (err) {
-    console.warn("[waha] mention all após announce falhou:", err.message);
-    return {
-      ok: true,
-      action: "announce_forward",
-      via,
-      mentionedAll: false,
-      mentionError: err.message,
-    };
-  }
-}
-
-/**
- * Encaminha post do grupo de avisos → grupo de moradores, depois @all.
- * Não entra em RAG/menção. Claim atômico evita reenvio em retry.
+ * Encaminha post do grupo de avisos → grupo de moradores (só isso).
+ * Sem follow-up / marcar todos. Claim estável evita reenvio em retry.
  * @param {ReturnType<typeof normalizeEvent>} msg
  * @param {string} eventName
  */
@@ -83,14 +56,21 @@ async function forwardAnnounceToResidents(msg, eventName) {
     return { skipped: "no_dest", action: "announce_forward" };
   }
 
-  if (!claimInboundMessage(msg.id, "announce_forward")) {
+  const claimKey = announceClaimKey(msg.id);
+  if (!claimKey || !claimInboundMessage(claimKey, "announce_forward")) {
+    console.info("[waha] announce skip", {
+      reason: "duplicate",
+      messageId: msg.id,
+      claimKey: claimKey || null,
+    });
     return { skipped: "duplicate", action: "announce_forward" };
   }
 
   try {
     const fwd = await forwardMessage({ chatId: dest, messageId: msg.id });
     trackAnnounceSendResult(fwd);
-    return afterAnnounceForwarded(dest, "forward");
+    console.info("[waha] announce forwarded", { via: "forward", dest, claimKey });
+    return { ok: true, action: "announce_forward", via: "forward" };
   } catch (fwdErr) {
     console.warn("[waha] forwardMessage falhou, tentando fallback:", fwdErr.message);
   }
@@ -105,7 +85,8 @@ async function forwardAnnounceToResidents(msg, eventName) {
         caption: msg.body || "",
       });
       trackAnnounceSendResult(sent);
-      return afterAnnounceForwarded(dest, "sendMedia");
+      console.info("[waha] announce forwarded", { via: "sendMedia", dest, claimKey });
+      return { ok: true, action: "announce_forward", via: "sendMedia" };
     }
 
     const text = msg.body?.trim()
@@ -114,48 +95,26 @@ async function forwardAnnounceToResidents(msg, eventName) {
         ? "(Aviso com mídia — não foi possível reenviar o arquivo automaticamente.)"
         : "";
     if (!text) {
+      releaseInboundClaim(claimKey);
+      console.warn("[waha] announce fallback empty — claim liberado", { claimKey });
       return { ok: false, action: "announce_forward", error: "empty" };
     }
     const sent = await sendText({ chatId: dest, text });
     trackAnnounceSendResult(sent);
-    return afterAnnounceForwarded(dest, "sendText");
+    console.info("[waha] announce forwarded", { via: "sendText", dest, claimKey });
+    return { ok: true, action: "announce_forward", via: "sendText" };
   } catch (err) {
-    console.error("[waha] announce fallback falhou:", err);
+    releaseInboundClaim(claimKey);
+    console.error("[waha] announce fallback falhou (claim liberado):", err.message);
     return { ok: false, action: "announce_forward", error: err.message };
   }
 }
 
 /**
- * Grupo: menção pode vir só como @lid (WhatsApp LID addressing).
- * Completa botLid via API/env e, se preciso, resolve cada @lid → telefone.
- */
-async function isAddressedToBotResolved(msg) {
-  if (isAddressedToBot(msg)) return true;
-  if (!msg.isGroup || msg.fromMe) return false;
-
-  const botLid = msg.botLid || (await resolveBotLid());
-  if (botLid) {
-    const withLid = { ...msg, botLid };
-    if (isAddressedToBot(withLid)) return true;
-  }
-
-  for (const mid of msg.mentionIds || []) {
-    if (!String(mid).endsWith("@lid")) continue;
-    if (mentionMatchesBot(mid, msg.botPhone, msg.meId, botLid)) return true;
-    const pn = await resolveLidToPhone(mid);
-    if (pn && msg.botPhone && phonesMatch(pn, msg.botPhone)) return true;
-  }
-
-  return false;
-}
-
-/**
  * Processa um evento WAHA (message / message.any).
  *
- * Persistência do grupo: ambos os eventos (`message.any` inclui fromMe).
- * Respostas (RAG / resumo): claim atômico por message id + cota UNIQUE(message_id).
- * O WAHA com `message`+`message.any` entrega o mesmo inbound 2×; sem dedupe
- * o bot respondia duas vezes e cobrava 2 cotas ("Restam 3" depois "Restam 4").
+ * Persistência do grupão: ambos os eventos. Respostas (RAG/resumo): **só DM**.
+ * Grupo de moradores: silêncio total, exceto o forward do announce.
  *
  * @param {object} event
  */
@@ -198,12 +157,8 @@ export async function handleWahaEvent(event) {
     return forwardAnnounceToResidents(msg, name);
   }
 
-  // Echo do forward/@all no grupão: marca id p/ replies não caírem no RAG.
-  if (
-    storedGroup &&
-    msg.fromMe &&
-    isAnnounceBotOutbound(msg, ANNOUNCE_MENTION_ALL_TEXT)
-  ) {
+  // Echo do forward no grupão: marca id (histórico / skip legado).
+  if (storedGroup && msg.fromMe && isAnnounceBotOutbound(msg)) {
     rememberAnnounceOutbound(msg.id);
   }
 
@@ -211,17 +166,30 @@ export async function handleWahaEvent(event) {
   if (msg.fromMe) return { skipped: "fromMe", stored: storedGroup };
 
   // Replies (RAG/resumo) só no evento `message`.
-  // `message.any` duplica todo inbound e continua necessário pra persistir fromMe;
-  // claim por id abaixo ainda cobre retry do próprio `message`.
   if (name === "message.any") {
     return { skipped: "message.any_no_reply", stored: storedGroup };
   }
 
-  // Comando resumo — Gustavo (allowlist), em qualquer chat.
+  // Grupo geral de moradores: NUNCA responde (RAG/resumo/saudação/erro).
+  // Único envio permitido nesse chat é o forward do announce (acima).
+  if (storedGroup || !mayReplyInChat(msg.chatId)) {
+    console.info("[waha] skip residents_group_silent", { chatId: msg.chatId });
+    return { skipped: "residents_group_silent", stored: storedGroup };
+  }
+
+  // A partir daqui: só DM (ou chats que não são o grupão).
+  if (msg.isGroup) {
+    console.info("[waha] skip other_chat", {
+      chatId: msg.chatId,
+      configuredGroup: env.WAHA_GROUP_ID || null,
+    });
+    return { skipped: "other_chat" };
+  }
+
+  // Comando resumo — Gustavo (allowlist), só em DM.
   const resumoCmd = parseResumoCommand(msg.body, msg.botPhone);
   if (resumoCmd) {
     if (!isAllowlisted(msg.senderPhone, env.WAHA_SUMMARY_ALLOWLIST)) {
-      // Silêncio pra não vazar o comando a quem não pode usar.
       return { skipped: "resumo_denied" };
     }
     if (!claimInboundMessage(msg.id, "resumo")) {
@@ -253,68 +221,20 @@ export async function handleWahaEvent(event) {
     }
   }
 
-  // Perguntas RAG: no grupo Fantasy 2 (com menção/reply) ou DM ao bot.
-  const inFantasyGroup = storedGroup;
-  const isDm = !msg.isGroup;
-  if (!inFantasyGroup && !isDm) {
-    console.info("[waha] skip other_chat", {
-      chatId: msg.chatId,
-      configuredGroup: env.WAHA_GROUP_ID || null,
-    });
-    return { skipped: "other_chat" };
-  }
-
-  // Aviso encaminhado / @all / reply ao aviso → zero RAG (só forward + marcar todos).
-  if (inFantasyGroup) {
-    const replyToId = msg.replyTo?.id || "";
-    const replyToIsAnnounceOutbound = Boolean(
-      replyToId && isAnnounceOutbound(replyToId),
-    );
-    if (
-      shouldSkipAnnounceRelatedRag({
-        msg,
-        replyToIsAnnounceOutbound,
-        mentionAllText: ANNOUNCE_MENTION_ALL_TEXT,
-      }) ||
-      (msg.id && isAnnounceOutbound(msg.id))
-    ) {
-      console.info("[waha] skip announce_related", {
-        chatId: msg.chatId,
-        replyTo: replyToId || null,
-      });
-      return { skipped: "announce_related", stored: true };
-    }
-  }
-
-  const addressed = isDm ? true : await isAddressedToBotResolved(msg);
-  if (inFantasyGroup && !addressed) {
-    console.info("[waha] skip not_addressed", {
-      chatId: msg.chatId,
-      mentionIds: msg.mentionIds,
-      hasReply: Boolean(msg.replyTo),
-      botPhone: msg.botPhone || null,
-      meId: msg.meId || null,
-      botLid: msg.botLid || null,
-    });
-    return { skipped: "not_addressed" };
-  }
-
+  // Perguntas RAG: só DM ao bot.
   const question = stripBotAddressing(msg.body, msg.botPhone);
   if (!question || question.length < 3) {
-    if (isDm || addressed) {
-      if (!claimInboundMessage(msg.id, "short")) {
-        return { skipped: "duplicate" };
-      }
-      await sendText({
-        chatId: msg.chatId,
-        text: "Me chama com uma pergunta (menciona o bot no grupo, ex.: @Bot horário da academia?).",
-        replyTo: msg.id,
-      }).catch(() => {});
+    if (!claimInboundMessage(msg.id, "short")) {
+      return { skipped: "duplicate" };
     }
+    await sendText({
+      chatId: msg.chatId,
+      text: "Me manda uma pergunta sobre o condomínio (ex.: horário da academia?).",
+      replyTo: msg.id,
+    }).catch(() => {});
     return { skipped: "short" };
   }
 
-  // Claim antes da cota/ask — message e message.any competem; só o 1º segue.
   if (!claimInboundMessage(msg.id, "ask")) {
     return { skipped: "duplicate" };
   }
