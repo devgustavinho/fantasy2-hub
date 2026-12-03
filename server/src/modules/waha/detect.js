@@ -280,10 +280,24 @@ function offsetDayKey(offsetDays) {
 }
 
 /**
+ * Menção coletiva (@all / @todos / mentions:["all"]).
+ * Não deve disparar RAG só porque o bot entrou na expansão da lista.
+ */
+export function isEveryoneMention(msg) {
+  const ids = msg?.mentionIds || [];
+  for (const mid of ids) {
+    if (String(mid).trim().toLowerCase() === "all") return true;
+  }
+  const body = String(msg?.body || "");
+  return /(^|[\s\u00a0])@(?:all|todos|everyone|everybody)\b/i.test(body);
+}
+
+/**
  * No grupo: só responde se houver menção explícita no payload WAHA
  * (mentionedIds / mentions / @lid) — incluindo LID do bot —, @telefone/@lid
  * no body, ou reply a uma mensagem do bot.
  * NÃO dispara por substring "bot" / "@bot" no texto sem marcar o contato.
+ * NÃO dispara por @all/@todos (bot incluso na expansão) — só reply/@telefone.
  * Em DM: qualquer mensagem (não fromMe) conta.
  */
 export function isAddressedToBot(msg) {
@@ -292,9 +306,6 @@ export function isAddressedToBot(msg) {
 
   const bot = msg.botPhone;
   const botLid = msg.botLid || msg.meLid || "";
-  for (const mid of msg.mentionIds || []) {
-    if (mentionMatchesBot(mid, bot, msg.meId, botLid)) return true;
-  }
 
   if (msg.replyTo?.fromMe) return true;
   if (
@@ -305,6 +316,13 @@ export function isAddressedToBot(msg) {
   }
 
   if (bodyMentionsBotPhone(msg.body, bot, botLid)) return true;
+
+  // @all inclui o bot na lista — não é pergunta ao bot.
+  if (isEveryoneMention(msg)) return false;
+
+  for (const mid of msg.mentionIds || []) {
+    if (mentionMatchesBot(mid, bot, msg.meId, botLid)) return true;
+  }
 
   return false;
 }

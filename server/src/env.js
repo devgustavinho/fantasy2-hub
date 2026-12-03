@@ -48,7 +48,8 @@ const schema = z.object({
   WAHA_GROUP_ID: z.string().optional().default(""),
   /**
    * JID do grupo de avisos da comunidade (`…@g.us`, announce).
-   * Se setado, cada post novo é encaminhado para `WAHA_GROUP_ID`.
+   * Se setado, cada post novo é encaminhado para `WAHA_GROUP_ID`
+   * e o bot marca todos (`mentions: ["all"]`) — precisa ser admin.
    * Sem valor: feature desligada.
    */
   WAHA_ANNOUNCE_GROUP_ID: z.string().optional().default(""),

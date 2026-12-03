@@ -5,6 +5,7 @@ import {
   forwardMessage,
   isWahaConfigured,
   sendMediaFromUrl,
+  sendMentionAll,
   sendText,
 } from "./client.js";
 import { appendGroupMessage } from "./chatStore.js";
@@ -24,7 +25,29 @@ import { quotaPayload, releaseWahaAskSlot, reserveWahaAskSlot } from "./quota.js
 import { summarizeFantasy2Day } from "./summary.js";
 
 /**
- * Encaminha post do grupo de avisos → grupo de moradores.
+ * Após encaminhar com sucesso: marca todos no grupo de moradores.
+ * Falha do @all não desfaz o forward (só log + flag).
+ * @param {string} dest
+ * @param {string} via
+ */
+async function afterAnnounceForwarded(dest, via) {
+  try {
+    await sendMentionAll({ chatId: dest });
+    return { ok: true, action: "announce_forward", via, mentionedAll: true };
+  } catch (err) {
+    console.warn("[waha] mention all após announce falhou:", err.message);
+    return {
+      ok: true,
+      action: "announce_forward",
+      via,
+      mentionedAll: false,
+      mentionError: err.message,
+    };
+  }
+}
+
+/**
+ * Encaminha post do grupo de avisos → grupo de moradores, depois @all.
  * Não entra em RAG/menção. Claim atômico evita reenvio em retry.
  * @param {ReturnType<typeof normalizeEvent>} msg
  * @param {string} eventName
@@ -50,7 +73,7 @@ async function forwardAnnounceToResidents(msg, eventName) {
 
   try {
     await forwardMessage({ chatId: dest, messageId: msg.id });
-    return { ok: true, action: "announce_forward", via: "forward" };
+    return afterAnnounceForwarded(dest, "forward");
   } catch (fwdErr) {
     console.warn("[waha] forwardMessage falhou, tentando fallback:", fwdErr.message);
   }
@@ -64,7 +87,7 @@ async function forwardAnnounceToResidents(msg, eventName) {
         media,
         caption: msg.body || "",
       });
-      return { ok: true, action: "announce_forward", via: "sendMedia" };
+      return afterAnnounceForwarded(dest, "sendMedia");
     }
 
     const text = msg.body?.trim()
@@ -76,7 +99,7 @@ async function forwardAnnounceToResidents(msg, eventName) {
       return { ok: false, action: "announce_forward", error: "empty" };
     }
     await sendText({ chatId: dest, text });
-    return { ok: true, action: "announce_forward", via: "sendText" };
+    return afterAnnounceForwarded(dest, "sendText");
   } catch (err) {
     console.error("[waha] announce fallback falhou:", err);
     return { ok: false, action: "announce_forward", error: err.message };

@@ -114,7 +114,8 @@ do GitHub para o `.env` da VPS — depois do merge, adicione manualmente no
 ```bash
 # JID do grupo announce da comunidade Fantasy 2 (bot precisa ser participante)
 WAHA_ANNOUNCE_GROUP_ID=120363291705402937@g.us
-# Destino = grupo de moradores (já usado pelo bot)
+# Destino = grupo de moradores (já usado pelo bot). Bot deve ser **admin**
+# para o follow-up mentions:["all"] após cada aviso encaminhado.
 # WAHA_GROUP_ID=120363204757962029@g.us
 ```
 

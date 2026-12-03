@@ -2,7 +2,8 @@
  * Smoke (mínimo env, sem WAHA): node src/modules/waha/handler.selftest.js
  *
  * Garante: reply só em `message`; announce → forward só no chat certo,
- * sem fromMe / message.any; dedupe via claim simulado.
+ * sem fromMe / message.any; dedupe via claim simulado;
+ * pós-forward monta sendText com mentions:["all"]; @all não é RAG.
  */
 function stubEnv() {
   const defaults = {
@@ -26,7 +27,15 @@ function stubEnv() {
 
 stubEnv();
 
-const { shouldForwardAnnounce } = await import("./detect.js");
+const {
+  isAddressedToBot,
+  isEveryoneMention,
+  shouldForwardAnnounce,
+} = await import("./detect.js");
+const {
+  ANNOUNCE_MENTION_ALL_TEXT,
+  buildSendTextBody,
+} = await import("./client.js");
 
 function shouldReply(eventName, fromMe) {
   if (fromMe) return false;
@@ -47,12 +56,19 @@ function tryClaim(claimed, messageId) {
   return true;
 }
 
+/** Só menciona todos após forward/fallback ok (não em skip/erro). */
+function shouldMentionAllAfterAnnounce(result) {
+  return Boolean(result?.ok) && result?.action === "announce_forward";
+}
+
 function assert(cond, msg) {
   if (!cond) throw new Error(msg);
 }
 
 const ANNOUNCE = "120363291705402937@g.us";
 const RESIDENTS = "120363204757962029@g.us";
+const bot = "5585999999999";
+const meId = `${bot}@c.us`;
 
 assert(shouldReply("message", false) === true, "message inbound → reply");
 assert(shouldReply("message", true) === false, "message fromMe → no reply");
@@ -117,5 +133,94 @@ const mid = "false_120363291705402937@g.us_AAAA";
 assert(tryClaim(claimed, mid) === true, "primeiro claim → envia");
 assert(tryClaim(claimed, mid) === false, "retry mesmo id → não reenvia");
 assert(tryClaim(claimed, mid + "_B") === true, "outro id → envia");
+
+// Pós-forward → mention all (só se ok)
+assert(
+  shouldMentionAllAfterAnnounce({ ok: true, action: "announce_forward", via: "forward" }) ===
+    true,
+  "forward ok → mention all",
+);
+assert(
+  shouldMentionAllAfterAnnounce({ ok: true, action: "announce_forward", via: "sendMedia" }) ===
+    true,
+  "sendMedia ok → mention all",
+);
+assert(
+  shouldMentionAllAfterAnnounce({ ok: true, action: "announce_forward", via: "sendText" }) ===
+    true,
+  "sendText ok → mention all",
+);
+assert(
+  shouldMentionAllAfterAnnounce({ ok: false, action: "announce_forward", error: "empty" }) ===
+    false,
+  "forward vazio → sem mention all",
+);
+assert(
+  shouldMentionAllAfterAnnounce({ skipped: "duplicate", action: "announce_forward" }) === false,
+  "duplicate → sem mention all",
+);
+
+// WAHA payload mentions:["all"]
+const mentionBody = buildSendTextBody({
+  session: "default",
+  chatId: RESIDENTS,
+  text: ANNOUNCE_MENTION_ALL_TEXT,
+  mentions: ["all"],
+});
+assert(mentionBody.mentions?.[0] === "all", "sendText body inclui mentions:all");
+assert(
+  /atenção|moradores/i.test(mentionBody.text),
+  "texto do follow-up em português",
+);
+assert(
+  !("mentions" in buildSendTextBody({ session: "default", chatId: RESIDENTS, text: "oi" })),
+  "sendText sem mentions não inclui o campo",
+);
+
+// @all / @todos não dispara RAG (bot na lista expandida)
+assert(isEveryoneMention({ body: "@all leiam", mentionIds: [] }) === true, "@all no body");
+assert(isEveryoneMention({ body: "Oi @todos", mentionIds: [] }) === true, "@todos no body");
+assert(
+  isEveryoneMention({ body: "aviso", mentionIds: ["all"] }) === true,
+  "mentions literal all",
+);
+assert(
+  isEveryoneMention({ body: "oi bot", mentionIds: [meId] }) === false,
+  "menção só ao bot ≠ everyone",
+);
+
+assert(
+  isAddressedToBot({
+    fromMe: false,
+    isGroup: true,
+    body: "@all leiam o aviso",
+    mentionIds: [meId, "5585111111111@c.us"],
+    botPhone: bot,
+    meId,
+  }) === false,
+  "@all com bot na lista → não é RAG",
+);
+assert(
+  isAddressedToBot({
+    fromMe: false,
+    isGroup: true,
+    body: `@all @${bot} horário da piscina?`,
+    mentionIds: [meId, "all"],
+    botPhone: bot,
+    meId,
+  }) === true,
+  "@all + @telefone do bot → RAG (explícito)",
+);
+assert(
+  isAddressedToBot({
+    fromMe: true,
+    isGroup: true,
+    body: ANNOUNCE_MENTION_ALL_TEXT,
+    mentionIds: ["all"],
+    botPhone: bot,
+    meId,
+  }) === false,
+  "follow-up fromMe → não é RAG",
+);
 
 console.log("waha handler.selftest: ok");
