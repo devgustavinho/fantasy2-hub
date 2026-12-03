@@ -39,6 +39,8 @@ export function normalizeEvent(event) {
     fromMe: Boolean(payload.fromMe),
     body: typeof payload.body === "string" ? payload.body : "",
     hasMedia: Boolean(payload.hasMedia),
+    isForwarded: detectIsForwarded(payload),
+    source: String(payload.source || ""),
     pushName: payload._data?.notifyName || payload._data?.pushName || payload.notifyName || null,
     senderJid,
     senderPhone: phoneFromJid(senderJid) || phoneFromJid(chatId),
@@ -50,6 +52,76 @@ export function normalizeEvent(event) {
     mentionIds: extractMentionIds(payload),
     raw: payload,
   };
+}
+
+/** Encaminhada / com forwardingScore (WAHA engines variam o campo). */
+export function detectIsForwarded(payload) {
+  if (!payload || typeof payload !== "object") return false;
+  if (payload.isForwarded === true) return true;
+  const data = payload._data || {};
+  if (data.isForwarded === true) return true;
+  if (Number(data.forwardingScore || 0) > 0) return true;
+  const ctx =
+    data.ContextInfo ||
+    data.contextInfo ||
+    data.message?.extendedTextMessage?.contextInfo ||
+    data.message?.imageMessage?.contextInfo ||
+    data.message?.documentMessage?.contextInfo ||
+    data.message?.videoMessage?.contextInfo ||
+    null;
+  if (ctx?.isForwarded === true) return true;
+  if (Number(ctx?.forwardingScore || 0) > 0) return true;
+  return false;
+}
+
+/**
+ * Id de mensagem na resposta WAHA (sendText / forward / sendMedia).
+ * Engines diferem — tenta campos comuns.
+ * @param {unknown} result
+ */
+export function extractWahaMessageId(result) {
+  if (!result || typeof result !== "object") return "";
+  const r = /** @type {Record<string, unknown>} */ (result);
+  const direct = r.id || r.messageId || r.message_id;
+  if (typeof direct === "string" && direct.trim()) return direct.trim();
+  const key = r.key;
+  if (key && typeof key === "object") {
+    const kid = /** @type {Record<string, unknown>} */ (key).id;
+    if (typeof kid === "string" && kid.trim()) return kid.trim();
+  }
+  const nested = r.message;
+  if (nested && typeof nested === "object") {
+    const mid = /** @type {Record<string, unknown>} */ (nested).id;
+    if (typeof mid === "string" && mid.trim()) return mid.trim();
+  }
+  return "";
+}
+
+/** Stanza WAHA: `true_chat_STANZA` → `STANZA`; id curto (replyTo) permanece. */
+export function wahaStanzaKey(messageId) {
+  const id = String(messageId || "").trim();
+  if (!id) return "";
+  if (id.startsWith("true_") || id.startsWith("false_")) {
+    const parts = id.split("_");
+    return parts.length >= 3 ? parts.slice(2).join("_") : id;
+  }
+  return id;
+}
+
+/**
+ * Compara ids WAHA completos ou stanza do replyTo.
+ * @param {string} a
+ * @param {string} b
+ */
+export function wahaMessageIdsMatch(a, b) {
+  const left = String(a || "").trim();
+  const right = String(b || "").trim();
+  if (!left || !right) return false;
+  if (left === right) return true;
+  if (left.endsWith(`_${right}`) || right.endsWith(`_${left}`)) return true;
+  const ka = wahaStanzaKey(left);
+  const kb = wahaStanzaKey(right);
+  return Boolean(ka && kb && ka === kb);
 }
 
 function extractReplyTo(payload) {
@@ -360,4 +432,35 @@ export function shouldForwardAnnounce({
   if (fromMe) return false;
   if (String(eventName) !== "message") return false;
   return true;
+}
+
+/**
+ * Echo no grupão do forward/@all do bot (sem DB).
+ * @param {{ fromMe?: boolean, isForwarded?: boolean, body?: string, mentionIds?: string[] }} msg
+ * @param {string} mentionAllText
+ */
+export function isAnnounceBotOutbound(msg, mentionAllText) {
+  if (!msg?.fromMe) return false;
+  if (msg.isForwarded) return true;
+  const text = String(mentionAllText || "").trim();
+  if (text && String(msg.body || "").trim() === text) return true;
+  if ((msg.mentionIds || []).some((m) => String(m).trim().toLowerCase() === "all")) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Inbound no grupão ligado ao fluxo announce: o próprio outbound ou reply nele.
+ * Zero RAG/menção nesses casos.
+ * @param {{ msg: object, replyToIsAnnounceOutbound?: boolean, mentionAllText?: string }} args
+ */
+export function shouldSkipAnnounceRelatedRag({
+  msg,
+  replyToIsAnnounceOutbound = false,
+  mentionAllText = "",
+}) {
+  if (replyToIsAnnounceOutbound) return true;
+  if (isAnnounceBotOutbound(msg, mentionAllText)) return true;
+  return false;
 }

@@ -1,7 +1,12 @@
 import { env } from "../../env.js";
 import { askCondo } from "../rag/ask.js";
-import { claimInboundMessage } from "./claim.js";
 import {
+  claimInboundMessage,
+  isAnnounceOutbound,
+  rememberAnnounceOutbound,
+} from "./claim.js";
+import {
+  ANNOUNCE_MENTION_ALL_TEXT,
   forwardMessage,
   isWahaConfigured,
   sendMediaFromUrl,
@@ -10,19 +15,29 @@ import {
 } from "./client.js";
 import { appendGroupMessage } from "./chatStore.js";
 import {
+  extractWahaMessageId,
   isAddressedToBot,
+  isAnnounceBotOutbound,
   isAnnounceGroup,
   isFantasy2Group,
   mentionMatchesBot,
   normalizeEvent,
   parseResumoCommand,
   shouldForwardAnnounce,
+  shouldSkipAnnounceRelatedRag,
   stripBotAddressing,
 } from "./detect.js";
 import { resolveBotLid, resolveLidToPhone } from "./lids.js";
 import { isAllowlisted, phonesMatch } from "./phones.js";
 import { quotaPayload, releaseWahaAskSlot, reserveWahaAskSlot } from "./quota.js";
 import { summarizeFantasy2Day } from "./summary.js";
+
+/** Grava id retornado pelo WAHA (forward/send) como announce_outbound. */
+function trackAnnounceSendResult(result) {
+  const mid = extractWahaMessageId(result);
+  if (mid) rememberAnnounceOutbound(mid);
+  return mid;
+}
 
 /**
  * Após encaminhar com sucesso: marca todos no grupo de moradores.
@@ -32,7 +47,8 @@ import { summarizeFantasy2Day } from "./summary.js";
  */
 async function afterAnnounceForwarded(dest, via) {
   try {
-    await sendMentionAll({ chatId: dest });
+    const sent = await sendMentionAll({ chatId: dest });
+    trackAnnounceSendResult(sent);
     return { ok: true, action: "announce_forward", via, mentionedAll: true };
   } catch (err) {
     console.warn("[waha] mention all após announce falhou:", err.message);
@@ -72,7 +88,8 @@ async function forwardAnnounceToResidents(msg, eventName) {
   }
 
   try {
-    await forwardMessage({ chatId: dest, messageId: msg.id });
+    const fwd = await forwardMessage({ chatId: dest, messageId: msg.id });
+    trackAnnounceSendResult(fwd);
     return afterAnnounceForwarded(dest, "forward");
   } catch (fwdErr) {
     console.warn("[waha] forwardMessage falhou, tentando fallback:", fwdErr.message);
@@ -82,11 +99,12 @@ async function forwardAnnounceToResidents(msg, eventName) {
     const media = msg.raw?.media;
     const hasMediaUrl = Boolean(media?.url) || msg.hasMedia;
     if (hasMediaUrl && media?.url) {
-      await sendMediaFromUrl({
+      const sent = await sendMediaFromUrl({
         chatId: dest,
         media,
         caption: msg.body || "",
       });
+      trackAnnounceSendResult(sent);
       return afterAnnounceForwarded(dest, "sendMedia");
     }
 
@@ -98,7 +116,8 @@ async function forwardAnnounceToResidents(msg, eventName) {
     if (!text) {
       return { ok: false, action: "announce_forward", error: "empty" };
     }
-    await sendText({ chatId: dest, text });
+    const sent = await sendText({ chatId: dest, text });
+    trackAnnounceSendResult(sent);
     return afterAnnounceForwarded(dest, "sendText");
   } catch (err) {
     console.error("[waha] announce fallback falhou:", err);
@@ -179,6 +198,15 @@ export async function handleWahaEvent(event) {
     return forwardAnnounceToResidents(msg, name);
   }
 
+  // Echo do forward/@all no grupão: marca id p/ replies não caírem no RAG.
+  if (
+    storedGroup &&
+    msg.fromMe &&
+    isAnnounceBotOutbound(msg, ANNOUNCE_MENTION_ALL_TEXT)
+  ) {
+    rememberAnnounceOutbound(msg.id);
+  }
+
   // Não responde às próprias mensagens.
   if (msg.fromMe) return { skipped: "fromMe", stored: storedGroup };
 
@@ -234,6 +262,28 @@ export async function handleWahaEvent(event) {
       configuredGroup: env.WAHA_GROUP_ID || null,
     });
     return { skipped: "other_chat" };
+  }
+
+  // Aviso encaminhado / @all / reply ao aviso → zero RAG (só forward + marcar todos).
+  if (inFantasyGroup) {
+    const replyToId = msg.replyTo?.id || "";
+    const replyToIsAnnounceOutbound = Boolean(
+      replyToId && isAnnounceOutbound(replyToId),
+    );
+    if (
+      shouldSkipAnnounceRelatedRag({
+        msg,
+        replyToIsAnnounceOutbound,
+        mentionAllText: ANNOUNCE_MENTION_ALL_TEXT,
+      }) ||
+      (msg.id && isAnnounceOutbound(msg.id))
+    ) {
+      console.info("[waha] skip announce_related", {
+        chatId: msg.chatId,
+        replyTo: replyToId || null,
+      });
+      return { skipped: "announce_related", stored: true };
+    }
   }
 
   const addressed = isDm ? true : await isAddressedToBotResolved(msg);

@@ -3,7 +3,8 @@
  *
  * Garante: reply só em `message`; announce → forward só no chat certo,
  * sem fromMe / message.any; dedupe via claim simulado;
- * pós-forward monta sendText com mentions:["all"]; @all não é RAG.
+ * pós-forward monta sendText com mentions:["all"]; @all não é RAG;
+ * echo forward/@all e reply ao aviso não caem no RAG.
  */
 function stubEnv() {
   const defaults = {
@@ -28,9 +29,15 @@ function stubEnv() {
 stubEnv();
 
 const {
+  detectIsForwarded,
+  extractWahaMessageId,
   isAddressedToBot,
+  isAnnounceBotOutbound,
   isEveryoneMention,
   shouldForwardAnnounce,
+  shouldSkipAnnounceRelatedRag,
+  wahaMessageIdsMatch,
+  wahaStanzaKey,
 } = await import("./detect.js");
 const {
   ANNOUNCE_MENTION_ALL_TEXT,
@@ -221,6 +228,64 @@ assert(
     meId,
   }) === false,
   "follow-up fromMe → não é RAG",
+);
+
+// Echo forward / @all no grupão → não RAG; reply ao aviso → não RAG
+assert(
+  detectIsForwarded({ isForwarded: true }) === true,
+  "isForwarded top-level",
+);
+assert(
+  detectIsForwarded({
+    _data: { message: { extendedTextMessage: { contextInfo: { forwardingScore: 1 } } } },
+  }) === true,
+  "forwardingScore no contextInfo",
+);
+assert(
+  isAnnounceBotOutbound(
+    { fromMe: true, isForwarded: true, body: "qualquer aviso" },
+    ANNOUNCE_MENTION_ALL_TEXT,
+  ) === true,
+  "forward fromMe → announce outbound",
+);
+assert(
+  isAnnounceBotOutbound(
+    { fromMe: true, isForwarded: false, body: ANNOUNCE_MENTION_ALL_TEXT, mentionIds: ["all"] },
+    ANNOUNCE_MENTION_ALL_TEXT,
+  ) === true,
+  "mention-all follow-up → announce outbound",
+);
+assert(
+  isAnnounceBotOutbound(
+    { fromMe: true, isForwarded: false, body: "Resposta RAG", mentionIds: [] },
+    ANNOUNCE_MENTION_ALL_TEXT,
+  ) === false,
+  "outra msg fromMe (RAG) ≠ announce outbound",
+);
+assert(
+  shouldSkipAnnounceRelatedRag({
+    msg: { fromMe: false, body: "e esse aviso?" },
+    replyToIsAnnounceOutbound: true,
+    mentionAllText: ANNOUNCE_MENTION_ALL_TEXT,
+  }) === true,
+  "reply ao aviso → skip RAG",
+);
+assert(
+  shouldSkipAnnounceRelatedRag({
+    msg: { fromMe: false, body: `@${bot} horário?`, mentionIds: [meId] },
+    replyToIsAnnounceOutbound: false,
+    mentionAllText: ANNOUNCE_MENTION_ALL_TEXT,
+  }) === false,
+  "menção nova (sem reply ao aviso) → RAG ok",
+);
+
+const fullId = `true_${RESIDENTS}_AAAAOUTBOUND`;
+assert(wahaStanzaKey(fullId) === "AAAAOUTBOUND", "stanza de id completo");
+assert(wahaMessageIdsMatch(fullId, "AAAAOUTBOUND") === true, "replyTo stanza casa com outbound");
+assert(extractWahaMessageId({ id: fullId }) === fullId, "extract id direto");
+assert(
+  extractWahaMessageId({ key: { id: "BBBB" } }) === "BBBB",
+  "extract id em key",
 );
 
 console.log("waha handler.selftest: ok");

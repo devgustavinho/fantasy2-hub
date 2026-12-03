@@ -230,7 +230,7 @@ PDF do manual: `/documentos` (API `GET /docs/manual-do-proprietario`, morador ap
 |---|---|
 | Env | `WAHA_ENABLED`, `WAHA_URL`, `WAHA_API_KEY`, `WAHA_SESSION`, `WAHA_BOT_PHONE`, `WAHA_BOT_LID` (opc.), `WAHA_GROUP_ID`, `WAHA_ANNOUNCE_GROUP_ID` (opc.), `WAHA_SUMMARY_ALLOWLIST`, … (ver `.env.example`) |
 | Ask | Menção (telefone ou `@lid`)/reply/@telefone no grupo ou DM → `askCondo` + cota 5/24h por número (`waha_ask_log`) |
-| Avisos | Se `WAHA_ANNOUNCE_GROUP_ID` setado: cada post novo do grupo announce → `forwardMessage` para `WAHA_GROUP_ID` (fallback sendText/sendFile); em seguida `sendText` com `mentions:["all"]` (bot admin); fora do RAG; claim `announce_forward` |
+| Avisos | Se `WAHA_ANNOUNCE_GROUP_ID` setado: cada post novo do grupo announce → `forwardMessage` para `WAHA_GROUP_ID` (fallback sendText/sendFile); em seguida `sendText` com `mentions:["all"]` (bot admin); zero RAG ao aviso/reply nele; claims `announce_forward` + `announce_outbound` |
 | Resumo | Mensagem `resumo` só de números na allowlist → resume o chat do dia do Fantasy 2 |
 | Store | SQLite por dia em `WAHA_CHAT_DATA_DIR`, retenção 7 dias |
 | Health | `GET /waha/health` |
