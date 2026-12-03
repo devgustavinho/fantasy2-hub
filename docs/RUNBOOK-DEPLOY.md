@@ -114,10 +114,13 @@ do GitHub para o `.env` da VPS — depois do merge, adicione manualmente no
 ```bash
 # JID do grupo announce da comunidade Fantasy 2 (bot precisa ser participante)
 WAHA_ANNOUNCE_GROUP_ID=120363291705402937@g.us
-# Destino = grupo de moradores (já usado pelo bot). Bot deve ser **admin**
-# para o follow-up mentions:["all"] após cada aviso encaminhado.
+# Destino = grupo de moradores (já usado pelo bot). Só encaminha o aviso (1×).
+# No grupão o bot NÃO responde nada (RAG/resumo/saudação) — só o forward.
 # WAHA_GROUP_ID=120363204757962029@g.us
 ```
+
+Sem env nova: após merge em `main`, o deploy automático (`deploy-server.yml`) reinicia o serviço.
+Só reinicie à mão se o deploy falhar ou se precisar só aplicar o comportamento já no disco:
 
 ```bash
 sudo systemctl restart fantasy2-hub
