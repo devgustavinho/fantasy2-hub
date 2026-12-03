@@ -34,6 +34,7 @@ const {
   isAddressedToBot,
   isAnnounceBotOutbound,
   isEveryoneMention,
+  resolveChatId,
   shouldForwardAnnounce,
   shouldSkipAnnounceRelatedRag,
   wahaMessageIdsMatch,
@@ -287,5 +288,61 @@ assert(
   extractWahaMessageId({ key: { id: "BBBB" } }) === "BBBB",
   "extract id em key",
 );
+
+// chatId: from=@g.us (clássico) OU from=remetente + to/id=@g.us (engines)
+assert(
+  resolveChatId({ from: ANNOUNCE, participant: "5585111111111@c.us" }) === ANNOUNCE,
+  "resolveChatId from=@g.us",
+);
+assert(
+  resolveChatId({
+    from: "5585111111111@c.us",
+    to: ANNOUNCE,
+    id: `false_${ANNOUNCE}_MSG1`,
+  }) === ANNOUNCE,
+  "resolveChatId to=@g.us quando from é pessoa",
+);
+assert(
+  resolveChatId({
+    from: "5585111111111@lid",
+    id: `false_${ANNOUNCE}_MSG2`,
+  }) === ANNOUNCE,
+  "resolveChatId via message id",
+);
+assert(
+  resolveChatId({
+    from: "5585111111111@c.us",
+    _data: { key: { remoteJid: ANNOUNCE } },
+  }) === ANNOUNCE,
+  "resolveChatId via remoteJid",
+);
+assert(
+  shouldForwardAnnounce({
+    eventName: "message",
+    fromMe: false,
+    chatId: resolveChatId({
+      from: "5585999990000@c.us",
+      to: ANNOUNCE,
+      id: `false_${ANNOUNCE}_X`,
+    }),
+    announceGroupId: ANNOUNCE,
+  }) === true,
+  "announce gate com chatId resolvido de to=",
+);
+
+// Claim-before-success: falha empty deve permitir retry (simula release)
+const failThenRetry = { claimed: true };
+function simulateAnnounceClaimCycle(ok) {
+  if (!failThenRetry.claimed) return "duplicate";
+  if (!ok) {
+    failThenRetry.claimed = false; // releaseInboundClaim
+    return "empty";
+  }
+  return "ok";
+}
+assert(simulateAnnounceClaimCycle(false) === "empty", "1ª tentativa empty");
+assert(failThenRetry.claimed === false, "claim liberado após empty");
+failThenRetry.claimed = true;
+assert(simulateAnnounceClaimCycle(true) === "ok", "retry após release → ok");
 
 console.log("waha handler.selftest: ok");

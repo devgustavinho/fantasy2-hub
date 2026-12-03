@@ -3,6 +3,7 @@ import { askCondo } from "../rag/ask.js";
 import {
   claimInboundMessage,
   isAnnounceOutbound,
+  releaseInboundClaim,
   rememberAnnounceOutbound,
 } from "./claim.js";
 import {
@@ -70,26 +71,45 @@ async function afterAnnounceForwarded(dest, via) {
  */
 async function forwardAnnounceToResidents(msg, eventName) {
   if (!shouldForwardAnnounce({ eventName, fromMe: msg.fromMe, chatId: msg.chatId })) {
-    if (msg.fromMe) return { skipped: "fromMe", action: "announce_forward" };
-    if (eventName === "message.any") {
-      return { skipped: "message.any_no_forward", action: "announce_forward" };
-    }
-    return { skipped: "announce_gate", action: "announce_forward" };
+    const reason = msg.fromMe
+      ? "fromMe"
+      : eventName === "message.any"
+        ? "message.any_no_forward"
+        : "announce_gate";
+    console.info("[waha] announce skip", {
+      reason,
+      eventName,
+      fromMe: msg.fromMe,
+      chatId: msg.chatId,
+      messageId: msg.id,
+    });
+    return { skipped: reason, action: "announce_forward" };
   }
 
   const dest = String(env.WAHA_GROUP_ID || "").trim();
   if (!dest) {
-    console.info("[waha] announce skip: WAHA_GROUP_ID vazio");
+    console.info("[waha] announce skip", { reason: "no_dest", chatId: msg.chatId });
     return { skipped: "no_dest", action: "announce_forward" };
   }
 
   if (!claimInboundMessage(msg.id, "announce_forward")) {
+    console.info("[waha] announce skip", {
+      reason: "duplicate",
+      chatId: msg.chatId,
+      messageId: msg.id,
+    });
     return { skipped: "duplicate", action: "announce_forward" };
   }
 
   try {
     const fwd = await forwardMessage({ chatId: dest, messageId: msg.id });
     trackAnnounceSendResult(fwd);
+    console.info("[waha] announce forwarded", {
+      via: "forward",
+      chatId: msg.chatId,
+      dest,
+      messageId: msg.id,
+    });
     return afterAnnounceForwarded(dest, "forward");
   } catch (fwdErr) {
     console.warn("[waha] forwardMessage falhou, tentando fallback:", fwdErr.message);
@@ -105,6 +125,12 @@ async function forwardAnnounceToResidents(msg, eventName) {
         caption: msg.body || "",
       });
       trackAnnounceSendResult(sent);
+      console.info("[waha] announce forwarded", {
+        via: "sendMedia",
+        chatId: msg.chatId,
+        dest,
+        messageId: msg.id,
+      });
       return afterAnnounceForwarded(dest, "sendMedia");
     }
 
@@ -114,13 +140,27 @@ async function forwardAnnounceToResidents(msg, eventName) {
         ? "(Aviso com mídia — não foi possível reenviar o arquivo automaticamente.)"
         : "";
     if (!text) {
+      // Libera claim: sem isso, retry do mesmo id fica preso em "duplicate".
+      releaseInboundClaim(msg.id);
+      console.warn("[waha] announce fallback empty — claim liberado p/ retry", {
+        chatId: msg.chatId,
+        messageId: msg.id,
+        hasMedia: msg.hasMedia,
+      });
       return { ok: false, action: "announce_forward", error: "empty" };
     }
     const sent = await sendText({ chatId: dest, text });
     trackAnnounceSendResult(sent);
+    console.info("[waha] announce forwarded", {
+      via: "sendText",
+      chatId: msg.chatId,
+      dest,
+      messageId: msg.id,
+    });
     return afterAnnounceForwarded(dest, "sendText");
   } catch (err) {
-    console.error("[waha] announce fallback falhou:", err);
+    releaseInboundClaim(msg.id);
+    console.error("[waha] announce fallback falhou (claim liberado):", err.message);
     return { ok: false, action: "announce_forward", error: err.message };
   }
 }

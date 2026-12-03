@@ -2,16 +2,57 @@ import { env } from "../../env.js";
 import { dayKey } from "./chatStore.js";
 import { digitsOnly, phoneFromJid, phonesMatch } from "./phones.js";
 
+function isGroupJid(jid) {
+  const s = String(jid || "");
+  return s.endsWith("@g.us") || s.endsWith("@newsletter");
+}
+
+/**
+ * Resolve o chat (grupo/DM) a partir do payload WAHA.
+ * Engines variam: às vezes `from` é o grupo, às vezes o remetente (`to`/id/`remoteJid` trazem o @g.us).
+ * @param {object} payload
+ */
+export function resolveChatId(payload) {
+  if (!payload || typeof payload !== "object") return "";
+  const from = String(payload.from || "").trim();
+  const to = String(payload.to || "").trim();
+  const explicit = String(payload.chatId || payload.chat?.id || "").trim();
+  if (isGroupJid(from)) return from;
+  if (isGroupJid(to)) return to;
+  if (isGroupJid(explicit)) return explicit;
+
+  const id = String(payload.id || "");
+  const fromId = id.match(/^(?:true|false)_([^_\s]+@(?:g\.us|newsletter))_/i);
+  if (fromId) return fromId[1];
+
+  const data = payload._data || {};
+  const remote =
+    data.key?.remoteJid ||
+    data.Key?.RemoteJid ||
+    data.Info?.Chat ||
+    data.info?.chat ||
+    "";
+  if (isGroupJid(remote)) return String(remote);
+
+  return from || to || explicit;
+}
+
 /**
  * Normaliza o envelope WAHA (message / message.any) num formato interno.
  * @param {object} event
  */
 export function normalizeEvent(event) {
   const payload = event?.payload || {};
-  const chatId = String(payload.from || "");
-  const isGroup = chatId.endsWith("@g.us");
+  const from = String(payload.from || "");
+  const chatId = resolveChatId(payload);
+  const isGroup = isGroupJid(chatId);
   const senderJid = isGroup
-    ? String(payload.participant || payload.author || "")
+    ? String(
+        payload.participant ||
+          payload.author ||
+          (!isGroupJid(from) ? from : "") ||
+          "",
+      )
     : chatId;
   const meId = event?.me?.id ? String(event.me.id) : "";
   // WAHA/GOWS pode expor o LID do próprio bot em me.lid (issue #1015).

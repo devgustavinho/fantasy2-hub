@@ -28,6 +28,10 @@ const pruneClaims = sqlite.prepare(`
   DELETE FROM waha_inbound_claims WHERE claimed_at < ?
 `);
 
+const deleteClaim = sqlite.prepare(`
+  DELETE FROM waha_inbound_claims WHERE message_id = ?
+`);
+
 function pruneOldClaims() {
   pruneClaims.run(new Date(Date.now() - CLAIM_RETENTION_MS).toISOString());
 }
@@ -47,6 +51,18 @@ export function claimInboundMessage(messageId, action = null) {
     const result = insertClaim.run(id, new Date().toISOString(), action);
     return result.changes === 1;
   })();
+}
+
+/**
+ * Libera claim após falha (ex.: forward+fallback empty) para retry do webhook.
+ * Não use após sucesso — evita reenvio.
+ * @param {string} messageId
+ */
+export function releaseInboundClaim(messageId) {
+  const id = String(messageId || "").trim();
+  if (!id) return false;
+  const result = deleteClaim.run(id);
+  return result.changes > 0;
 }
 
 /**
