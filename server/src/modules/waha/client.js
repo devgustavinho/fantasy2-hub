@@ -1,4 +1,5 @@
 import { env } from "../../env.js";
+import { digitsOnly, phoneFromJid, toChatId } from "./phones.js";
 
 function baseUrl() {
   return String(env.WAHA_URL || "").replace(/\/+$/, "");
@@ -53,7 +54,6 @@ export const ANNOUNCE_MENTION_ALL_TEXT = "Aviso acima — atenção, moradores."
 
 /**
  * Monta o body de `POST /api/sendText` (puro — selftests).
- * WAHA: `mentions: ["all"]` marca todos no grupo (bot precisa ser admin).
  * @param {{ session: string, chatId: string, text: string, replyTo?: string | null, mentions?: string[] | null }} args
  */
 export function buildSendTextBody({
@@ -86,14 +86,133 @@ export async function sendText({ chatId, text, replyTo = null, mentions = null }
 }
 
 /**
- * Follow-up no grupo de moradores: menciona todos (`mentions: ["all"]`).
- * @param {{ chatId: string, text?: string }} args
+ * Converte participante WAHA → { jid, at } para sendText.
+ * Prefere telefone (@c.us); aceita @lid. Ignora role left / sem id.
+ * @param {object} participant
+ * @param {string} [botPhone]
+ * @returns {{ jid: string, at: string } | null}
+ */
+export function participantToMention(participant, botPhone = "") {
+  if (!participant || typeof participant !== "object") return null;
+  const role = String(participant.role || "").toLowerCase();
+  if (role === "left") return null;
+
+  const id = String(
+    participant.id || participant.JID || participant.jid || "",
+  ).trim();
+  const pnRaw = String(
+    participant.phoneNumber ||
+      participant.PhoneNumber ||
+      participant.pn ||
+      "",
+  ).trim();
+
+  let jid = "";
+  let dig = "";
+
+  if (pnRaw) {
+    dig = digitsOnly(pnRaw);
+    jid = pnRaw.includes("@")
+      ? toChatId(pnRaw)
+      : dig
+        ? `${dig}@c.us`
+        : "";
+  } else if (id.endsWith("@c.us") || id.endsWith("@s.whatsapp.net")) {
+    dig = phoneFromJid(id);
+    jid = toChatId(id);
+  } else if (id.endsWith("@lid")) {
+    dig = phoneFromJid(id);
+    jid = id;
+  }
+
+  if (!jid || !dig) return null;
+  if (botPhone && digitsOnly(botPhone) && dig === digitsOnly(botPhone)) {
+    return null;
+  }
+  return { jid, at: `@${dig}` };
+}
+
+/**
+ * Monta texto + mentions a partir da lista de participantes (puro).
+ * `mentions: ["all"]` sozinho falha em engines antigas / grupos LID — por isso
+ * preferimos JIDs explícitos e `@` no texto (exigência WAHA p/ menção).
+ * @param {{ text?: string, participants?: object[], botPhone?: string }} args
+ */
+export function buildMentionAllContent({
+  text = ANNOUNCE_MENTION_ALL_TEXT,
+  participants = [],
+  botPhone = "",
+} = {}) {
+  const base = String(text || ANNOUNCE_MENTION_ALL_TEXT).trim() || ANNOUNCE_MENTION_ALL_TEXT;
+  const seen = new Set();
+  const mentions = [];
+  const ats = [];
+
+  for (const p of participants || []) {
+    const m = participantToMention(p, botPhone);
+    if (!m || seen.has(m.jid)) continue;
+    seen.add(m.jid);
+    mentions.push(m.jid);
+    ats.push(m.at);
+  }
+
+  if (mentions.length === 0) {
+    return { text: base, mentions: ["all"], via: "all_keyword" };
+  }
+
+  return {
+    text: `${base}\n${ats.join(" ")}`,
+    mentions,
+    via: "participants",
+  };
+}
+
+/**
+ * Lista participantes do grupo (v2, fallback v1).
+ * @param {string} groupId
+ * @returns {Promise<object[]>}
+ */
+export async function getGroupParticipants(groupId) {
+  const session = encodeURIComponent(env.WAHA_SESSION || "");
+  const id = encodeURIComponent(String(groupId || "").trim());
+  if (!session || !id) return [];
+
+  try {
+    const data = await wahaFetch(`/api/${session}/groups/${id}/participants/v2`);
+    if (Array.isArray(data)) return data;
+  } catch (err) {
+    console.warn("[waha] participants/v2 falhou:", err.message);
+  }
+
+  try {
+    const data = await wahaFetch(`/api/${session}/groups/${id}/participants`);
+    if (Array.isArray(data)) return data;
+    if (Array.isArray(data?.participants)) return data.participants;
+  } catch (err) {
+    console.warn("[waha] participants falhou:", err.message);
+  }
+  return [];
+}
+
+/**
+ * Follow-up no grupo de moradores: marca todos.
+ * 1) Busca participantes e manda @ no texto + mentions[] (confiável).
+ * 2) Se a lista vier vazia, cai em mentions:["all"] (WAHA ≥ 2025.11.1).
+ * @param {{ chatId: string, text?: string, botPhone?: string }} args
  */
 export async function sendMentionAll({
   chatId,
   text = ANNOUNCE_MENTION_ALL_TEXT,
+  botPhone = env.WAHA_BOT_PHONE,
 }) {
-  return sendText({ chatId, text, mentions: ["all"] });
+  const participants = await getGroupParticipants(chatId);
+  const built = buildMentionAllContent({ text, participants, botPhone });
+  console.info("[waha] mention all", {
+    chatId,
+    via: built.via,
+    mentionCount: built.mentions.length,
+  });
+  return sendText({ chatId, text: built.text, mentions: built.mentions });
 }
 
 /**

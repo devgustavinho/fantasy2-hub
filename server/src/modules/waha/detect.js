@@ -109,6 +109,29 @@ export function wahaStanzaKey(messageId) {
 }
 
 /**
+ * Chave estável p/ dedupe do aviso: ignora sufixo de participant e variações
+ * `false_g@g.us_STANZA` vs `false_g@g.us_STANZA_5585@lid`.
+ * @param {string} messageId
+ */
+export function announceClaimKey(messageId) {
+  const id = String(messageId || "").trim();
+  if (!id) return "";
+  const m = id.match(
+    /^(?:true|false)_[^_\s]+@(?:g\.us|newsletter)_([A-Za-z0-9]+)/i,
+  );
+  if (m) return `announce:${m[1]}`;
+  const stanza = wahaStanzaKey(id);
+  // Se stanza ainda trouxer participant (`AAAA_5585@lid`), fica só o 1º segmento.
+  const core = String(stanza).split("_")[0] || stanza || id;
+  return `announce:${core}`;
+}
+
+export function announceMentionClaimKey(messageId) {
+  const base = announceClaimKey(messageId);
+  return base ? `${base}:mention` : "";
+}
+
+/**
  * Compara ids WAHA completos ou stanza do replyTo.
  * @param {string} a
  * @param {string} b
@@ -121,7 +144,9 @@ export function wahaMessageIdsMatch(a, b) {
   if (left.endsWith(`_${right}`) || right.endsWith(`_${left}`)) return true;
   const ka = wahaStanzaKey(left);
   const kb = wahaStanzaKey(right);
-  return Boolean(ka && kb && ka === kb);
+  if (ka && kb && ka === kb) return true;
+  // Mesmo aviso com/sem participant no id
+  return announceClaimKey(left) === announceClaimKey(right);
 }
 
 function extractReplyTo(payload) {

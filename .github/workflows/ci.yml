@@ -44,3 +44,4 @@ jobs:
           node src/modules/rag/perda-garantia.selftest.js
           node src/modules/stats/routes.selftest.js
           node src/modules/waha/handler.selftest.js
+          node src/modules/waha/claim.selftest.js

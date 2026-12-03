@@ -3,8 +3,8 @@
  *
  * Garante: reply só em `message`; announce → forward só no chat certo,
  * sem fromMe / message.any; dedupe via claim simulado;
- * pós-forward monta sendText com mentions:["all"]; @all não é RAG;
- * echo forward/@all e reply ao aviso não caem no RAG.
+ * pós-forward monta menções com @ no texto (participantes);
+ * claim key estável (stanza) evita triplicar; @all não é RAG.
  */
 function stubEnv() {
   const defaults = {
@@ -29,6 +29,8 @@ function stubEnv() {
 stubEnv();
 
 const {
+  announceClaimKey,
+  announceMentionClaimKey,
   detectIsForwarded,
   extractWahaMessageId,
   isAddressedToBot,
@@ -41,7 +43,9 @@ const {
 } = await import("./detect.js");
 const {
   ANNOUNCE_MENTION_ALL_TEXT,
+  buildMentionAllContent,
   buildSendTextBody,
+  participantToMention,
 } = await import("./client.js");
 
 function shouldReply(eventName, fromMe) {
@@ -167,22 +171,64 @@ assert(
   "duplicate → sem mention all",
 );
 
-// WAHA payload mentions:["all"]
+// Menções: participantes → @ no texto + mentions[]; sem lista → ["all"]
+const built = buildMentionAllContent({
+  text: ANNOUNCE_MENTION_ALL_TEXT,
+  botPhone: bot,
+  participants: [
+    { id: "5585111111111@c.us", role: "participant" },
+    { id: "123456789012345@lid", phoneNumber: "5585222222222", role: "admin" },
+    { id: `${bot}@c.us`, role: "participant" }, // bot excluído
+    { id: "5585333333333@c.us", role: "left" },
+  ],
+});
+assert(built.via === "participants", "via participants");
+assert(built.mentions.includes("5585111111111@c.us"), "mention jid telefone");
+assert(built.mentions.includes("5585222222222@c.us"), "mention jid do phoneNumber");
+assert(!built.mentions.some((j) => j.includes(bot)), "não menciona o bot");
+assert(built.text.includes("@5585111111111"), "@ no texto");
+assert(built.text.includes(ANNOUNCE_MENTION_ALL_TEXT.split("—")[0].trim()), "texto PT base");
+
+const fallbackAll = buildMentionAllContent({
+  text: ANNOUNCE_MENTION_ALL_TEXT,
+  participants: [],
+});
+assert(fallbackAll.mentions[0] === "all", "sem participantes → mentions:all");
+assert(
+  participantToMention({ id: "5585444444444@c.us" })?.at === "@5585444444444",
+  "participantToMention @c.us",
+);
+
 const mentionBody = buildSendTextBody({
   session: "default",
   chatId: RESIDENTS,
-  text: ANNOUNCE_MENTION_ALL_TEXT,
-  mentions: ["all"],
+  text: built.text,
+  mentions: built.mentions,
 });
-assert(mentionBody.mentions?.[0] === "all", "sendText body inclui mentions:all");
-assert(
-  /atenção|moradores/i.test(mentionBody.text),
-  "texto do follow-up em português",
-);
+assert(mentionBody.mentions.length >= 2, "sendText body com lista de mentions");
 assert(
   !("mentions" in buildSendTextBody({ session: "default", chatId: RESIDENTS, text: "oi" })),
   "sendText sem mentions não inclui o campo",
 );
+
+// Dedupe: ids variantes do mesmo aviso → mesma claim key
+const midCore = `false_${ANNOUNCE}_HEXABC123`;
+const midPart = `false_${ANNOUNCE}_HEXABC123_5585111111111@lid`;
+assert(announceClaimKey(midCore) === announceClaimKey(midPart), "claim key estável");
+assert(
+  announceMentionClaimKey(midCore) === `${announceClaimKey(midCore)}:mention`,
+  "mention key derivada",
+);
+const claimedKeys = new Set();
+function claimOnce(key) {
+  if (claimedKeys.has(key)) return false;
+  claimedKeys.add(key);
+  return true;
+}
+assert(claimOnce(announceClaimKey(midCore)) === true, "1º forward claim");
+assert(claimOnce(announceClaimKey(midPart)) === false, "variante → sem 2º forward");
+assert(claimOnce(announceMentionClaimKey(midCore)) === true, "1º mention");
+assert(claimOnce(announceMentionClaimKey(midPart)) === false, "variante → sem 2º mention");
 
 // @all / @todos não dispara RAG (bot na lista expandida)
 assert(isEveryoneMention({ body: "@all leiam", mentionIds: [] }) === true, "@all no body");

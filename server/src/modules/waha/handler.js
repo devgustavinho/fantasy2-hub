@@ -3,6 +3,7 @@ import { askCondo } from "../rag/ask.js";
 import {
   claimInboundMessage,
   isAnnounceOutbound,
+  releaseInboundClaim,
   rememberAnnounceOutbound,
 } from "./claim.js";
 import {
@@ -15,6 +16,7 @@ import {
 } from "./client.js";
 import { appendGroupMessage } from "./chatStore.js";
 import {
+  announceClaimKey,
   extractWahaMessageId,
   isAddressedToBot,
   isAnnounceBotOutbound,
@@ -40,17 +42,36 @@ function trackAnnounceSendResult(result) {
 }
 
 /**
- * Após encaminhar com sucesso: marca todos no grupo de moradores.
- * Falha do @all não desfaz o forward (só log + flag).
+ * Após encaminhar com sucesso: no máx. 1 marcação por aviso (claim :mention).
  * @param {string} dest
  * @param {string} via
+ * @param {string} announceKey
  */
-async function afterAnnounceForwarded(dest, via) {
+async function afterAnnounceForwarded(dest, via, announceKey) {
+  // announceKey = `announce:STANZA` → mention claim = `announce:STANZA:mention`
+  const mentionKey = `${announceKey}:mention`;
+
+  if (!claimInboundMessage(mentionKey, "announce_mention")) {
+    console.info("[waha] announce mention skip", {
+      reason: "duplicate",
+      key: mentionKey,
+    });
+    return {
+      ok: true,
+      action: "announce_forward",
+      via,
+      mentionedAll: false,
+      skipped: "mention_duplicate",
+    };
+  }
+
   try {
     const sent = await sendMentionAll({ chatId: dest });
     trackAnnounceSendResult(sent);
+    console.info("[waha] announce mention sent", { dest, via, key: mentionKey });
     return { ok: true, action: "announce_forward", via, mentionedAll: true };
   } catch (err) {
+    releaseInboundClaim(mentionKey);
     console.warn("[waha] mention all após announce falhou:", err.message);
     return {
       ok: true,
@@ -64,33 +85,55 @@ async function afterAnnounceForwarded(dest, via) {
 
 /**
  * Encaminha post do grupo de avisos → grupo de moradores, depois @all.
- * Não entra em RAG/menção. Claim atômico evita reenvio em retry.
+ * Claim por chave estável (stanza) → no máx. 1 forward + 1 mention por aviso,
+ * mesmo com message/message.any, reentregas e ids com/sem participant.
  * @param {ReturnType<typeof normalizeEvent>} msg
  * @param {string} eventName
  */
 async function forwardAnnounceToResidents(msg, eventName) {
   if (!shouldForwardAnnounce({ eventName, fromMe: msg.fromMe, chatId: msg.chatId })) {
-    if (msg.fromMe) return { skipped: "fromMe", action: "announce_forward" };
-    if (eventName === "message.any") {
-      return { skipped: "message.any_no_forward", action: "announce_forward" };
-    }
-    return { skipped: "announce_gate", action: "announce_forward" };
+    const reason = msg.fromMe
+      ? "fromMe"
+      : eventName === "message.any"
+        ? "message.any_no_forward"
+        : "announce_gate";
+    console.info("[waha] announce skip", {
+      reason,
+      eventName,
+      fromMe: msg.fromMe,
+      chatId: msg.chatId,
+      messageId: msg.id,
+    });
+    return { skipped: reason, action: "announce_forward" };
   }
 
   const dest = String(env.WAHA_GROUP_ID || "").trim();
   if (!dest) {
-    console.info("[waha] announce skip: WAHA_GROUP_ID vazio");
+    console.info("[waha] announce skip", { reason: "no_dest", chatId: msg.chatId });
     return { skipped: "no_dest", action: "announce_forward" };
   }
 
-  if (!claimInboundMessage(msg.id, "announce_forward")) {
+  const claimKey = announceClaimKey(msg.id);
+  if (!claimKey || !claimInboundMessage(claimKey, "announce_forward")) {
+    console.info("[waha] announce skip", {
+      reason: "duplicate",
+      chatId: msg.chatId,
+      messageId: msg.id,
+      claimKey: claimKey || null,
+    });
     return { skipped: "duplicate", action: "announce_forward" };
   }
 
   try {
     const fwd = await forwardMessage({ chatId: dest, messageId: msg.id });
     trackAnnounceSendResult(fwd);
-    return afterAnnounceForwarded(dest, "forward");
+    console.info("[waha] announce forwarded", {
+      via: "forward",
+      chatId: msg.chatId,
+      dest,
+      claimKey,
+    });
+    return afterAnnounceForwarded(dest, "forward", claimKey);
   } catch (fwdErr) {
     console.warn("[waha] forwardMessage falhou, tentando fallback:", fwdErr.message);
   }
@@ -105,7 +148,13 @@ async function forwardAnnounceToResidents(msg, eventName) {
         caption: msg.body || "",
       });
       trackAnnounceSendResult(sent);
-      return afterAnnounceForwarded(dest, "sendMedia");
+      console.info("[waha] announce forwarded", {
+        via: "sendMedia",
+        chatId: msg.chatId,
+        dest,
+        claimKey,
+      });
+      return afterAnnounceForwarded(dest, "sendMedia", claimKey);
     }
 
     const text = msg.body?.trim()
@@ -114,13 +163,25 @@ async function forwardAnnounceToResidents(msg, eventName) {
         ? "(Aviso com mídia — não foi possível reenviar o arquivo automaticamente.)"
         : "";
     if (!text) {
+      releaseInboundClaim(claimKey);
+      console.warn("[waha] announce fallback empty — claim liberado", {
+        chatId: msg.chatId,
+        claimKey,
+      });
       return { ok: false, action: "announce_forward", error: "empty" };
     }
     const sent = await sendText({ chatId: dest, text });
     trackAnnounceSendResult(sent);
-    return afterAnnounceForwarded(dest, "sendText");
+    console.info("[waha] announce forwarded", {
+      via: "sendText",
+      chatId: msg.chatId,
+      dest,
+      claimKey,
+    });
+    return afterAnnounceForwarded(dest, "sendText", claimKey);
   } catch (err) {
-    console.error("[waha] announce fallback falhou:", err);
+    releaseInboundClaim(claimKey);
+    console.error("[waha] announce fallback falhou (claim liberado):", err.message);
     return { ok: false, action: "announce_forward", error: err.message };
   }
 }
