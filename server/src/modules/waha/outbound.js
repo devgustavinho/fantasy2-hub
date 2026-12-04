@@ -8,9 +8,56 @@ import { digitsOnly, isGroupJid, toChatId } from "./phones.js";
 /** Único purpose permitido para chat de grupo. */
 export const PURPOSE_ANNOUNCE_FORWARD = "announce_forward";
 
+/** Texto do follow-up #78 — nunca mais enviar a @g.us (qualquer grafia). */
+export const LEGACY_MENTION_FOLLOWUP_TEXT = "Aviso acima — atenção, moradores.";
+
 const DEFAULT_MAX_PER_MINUTE = 1;
 const DEFAULT_MAX_PER_HOUR = 5;
 const ALERT_COOLDOWN_MS = 60 * 60 * 1000;
+
+/** Depth > 0 = chamada passou por withOutboundGate / beginOutboundGate. */
+let outboundGateDepth = 0;
+
+export function beginOutboundGate() {
+  outboundGateDepth += 1;
+}
+
+export function endOutboundGate() {
+  outboundGateDepth = Math.max(0, outboundGateDepth - 1);
+}
+
+export function isOutboundGateActive() {
+  return outboundGateDepth > 0;
+}
+
+/**
+ * Normaliza para comparar o follow-up legado (hífen/emdash, maiúsculas, pontuação).
+ * @param {string} text
+ */
+export function normalizeOutboundText(text) {
+  return String(text || "")
+    .normalize("NFKC")
+    .replace(/[\u2010-\u2015\u2212]/g, "-")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase()
+    .replace(/[.!?…]+$/u, "");
+}
+
+const BANNED_GROUP_TEXTS = new Set([
+  normalizeOutboundText(LEGACY_MENTION_FOLLOWUP_TEXT),
+  normalizeOutboundText("Aviso acima - Atenção, moradores"),
+  normalizeOutboundText("Aviso acima - atenção, moradores."),
+]);
+
+/** Follow-up #78 (e variantes) — proibido em qualquer envio a grupo. */
+export function isBannedGroupSendText(text) {
+  const n = normalizeOutboundText(text);
+  if (!n) return false;
+  if (BANNED_GROUP_TEXTS.has(n)) return true;
+  // Contém o núcleo “aviso acima” + “moradores” (variações).
+  return n.includes("aviso acima") && n.includes("moradores") && n.includes("aten");
+}
 
 /** @type {Map<string, number[]>} */
 const sendTimestampsByGroup = new Map();
@@ -56,13 +103,14 @@ export function isGroupSendEnabled(flag = env.WAHA_GROUP_SEND_ENABLED) {
 }
 
 /**
- * @param {{ chatId: string, purpose?: string, kind?: string, groupSendEnabled?: boolean }} args
+ * @param {{ chatId: string, purpose?: string, kind?: string, text?: string | null, groupSendEnabled?: boolean }} args
  * @returns {{ ok: true } | { ok: false, reason: string }}
  */
 export function evaluateOutboundGate({
   chatId,
   purpose = "dm",
   kind = "send",
+  text = null,
   groupSendEnabled = env.WAHA_GROUP_SEND_ENABLED,
 }) {
   const id = String(chatId || "").trim();
@@ -81,7 +129,15 @@ export function evaluateOutboundGate({
     return { ok: false, reason: "group_send_forbidden" };
   }
 
-  void kind;
+  // Mesmo no path announce: nunca reenviar o follow-up “marcar todos”.
+  if (
+    (kind === "sendText" || kind === "sendMedia") &&
+    text != null &&
+    isBannedGroupSendText(text)
+  ) {
+    return { ok: false, reason: "banned_followup_text" };
+  }
+
   return { ok: true };
 }
 
@@ -181,11 +237,16 @@ function logBlocked({ reason, kind, chatId, purpose }) {
 
 /**
  * Gate + rate limit antes de qualquer envio. DM passa; grupo só announce_forward.
- * @param {{ chatId: string, purpose?: string, kind: string }} args
+ * @param {{ chatId: string, purpose?: string, kind: string, text?: string | null }} args
  * @returns {Promise<{ ok: true } | { ok: false, reason: string }>}
  */
-export async function authorizeOutbound({ chatId, purpose = "dm", kind }) {
-  const gate = evaluateOutboundGate({ chatId, purpose, kind });
+export async function authorizeOutbound({
+  chatId,
+  purpose = "dm",
+  kind,
+  text = null,
+}) {
+  const gate = evaluateOutboundGate({ chatId, purpose, kind, text });
   if (!gate.ok) {
     logBlocked({ reason: gate.reason, kind, chatId, purpose });
     return gate;
