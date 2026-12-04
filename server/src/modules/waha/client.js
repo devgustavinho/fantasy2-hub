@@ -1,7 +1,10 @@
 import { env } from "../../env.js";
 import {
   authorizeOutbound,
+  beginOutboundGate,
+  endOutboundGate,
   isGroupChatId,
+  isOutboundGateActive,
   noteOutboundSuccess,
   outboundBlockedError,
   setOutboundAlertSender,
@@ -15,11 +18,37 @@ export function isWahaConfigured() {
   return Boolean(env.WAHA_ENABLED && baseUrl() && env.WAHA_API_KEY && env.WAHA_SESSION);
 }
 
+/** Paths de envio — exigem gate ativo (não chamar wahaFetch direto). */
+export function isWahaSendPath(path) {
+  const p = String(path || "").split("?")[0];
+  return (
+    p === "/api/sendText" ||
+    p === "/api/forwardMessage" ||
+    p === "/api/sendImage" ||
+    p === "/api/sendFile" ||
+    p === "/api/sendVideo" ||
+    p === "/api/sendVoice" ||
+    p.endsWith("/sendText") ||
+    p.endsWith("/forwardMessage")
+  );
+}
+
 /**
  * @param {string} path
  * @param {{ method?: string, body?: object }} [opts]
  */
 export async function wahaFetch(path, { method = "GET", body } = {}) {
+  const m = String(method || "GET").toUpperCase();
+  // Gate antes do configured: bloqueia bypass mesmo com WAHA off / em testes.
+  if (m !== "GET" && m !== "HEAD" && isWahaSendPath(path) && !isOutboundGateActive()) {
+    console.warn("[waha] outbound blocked", {
+      reason: "ungated_send",
+      kind: "wahaFetch",
+      path: String(path).slice(0, 64),
+    });
+    throw outboundBlockedError("ungated_send");
+  }
+
   if (!isWahaConfigured()) {
     const err = new Error("WAHA não configurado (WAHA_ENABLED / WAHA_URL / WAHA_API_KEY).");
     err.status = 503;
@@ -57,22 +86,27 @@ export async function wahaFetch(path, { method = "GET", body } = {}) {
 
 /**
  * Todo envio passa pelo guard (grupo = só announce_forward + rate/kill).
- * @param {{ chatId: string, purpose?: string, kind: string }} gate
+ * @param {{ chatId: string, purpose?: string, kind: string, text?: string | null }} gate
  * @param {() => Promise<unknown>} sendFn
  */
 async function withOutboundGate(gate, sendFn) {
   const auth = await authorizeOutbound(gate);
   if (!auth.ok) throw outboundBlockedError(auth.reason);
-  const result = await sendFn();
-  if (isGroupChatId(gate.chatId)) noteOutboundSuccess(gate.chatId);
-  return result;
+  beginOutboundGate();
+  try {
+    const result = await sendFn();
+    if (isGroupChatId(gate.chatId)) noteOutboundSuccess(gate.chatId);
+    return result;
+  } finally {
+    endOutboundGate();
+  }
 }
 
 /**
  * @param {{ chatId: string, text: string, replyTo?: string | null, purpose?: string }} args
  */
 export async function sendText({ chatId, text, replyTo = null, purpose = "dm" }) {
-  return withOutboundGate({ chatId, purpose, kind: "sendText" }, () => {
+  return withOutboundGate({ chatId, purpose, kind: "sendText", text }, () => {
     const body = {
       session: env.WAHA_SESSION,
       chatId,
@@ -133,38 +167,41 @@ export async function sendMediaFromUrl({
   caption = "",
   purpose = "announce_forward",
 }) {
-  return withOutboundGate({ chatId, purpose, kind: "sendMedia" }, () => {
-    const url = mediaUrlWithKey(media);
-    if (!url) {
-      const err = new Error("Mídia sem URL (WAHA não baixou o arquivo).");
-      err.status = 400;
-      throw err;
-    }
+  return withOutboundGate(
+    { chatId, purpose, kind: "sendMedia", text: caption },
+    () => {
+      const url = mediaUrlWithKey(media);
+      if (!url) {
+        const err = new Error("Mídia sem URL (WAHA não baixou o arquivo).");
+        err.status = 400;
+        throw err;
+      }
 
-    const mimetype = String(media?.mimetype || "").toLowerCase();
-    const filename =
-      String(media?.filename || "").trim() ||
-      (mimetype.startsWith("image/")
-        ? "imagem.jpg"
-        : mimetype.startsWith("video/")
-          ? "video.mp4"
-          : "arquivo");
+      const mimetype = String(media?.mimetype || "").toLowerCase();
+      const filename =
+        String(media?.filename || "").trim() ||
+        (mimetype.startsWith("image/")
+          ? "imagem.jpg"
+          : mimetype.startsWith("video/")
+            ? "video.mp4"
+            : "arquivo");
 
-    const file = { url, mimetype: media?.mimetype || undefined, filename };
-    const body = {
-      session: env.WAHA_SESSION,
-      chatId,
-      file,
-    };
-    if (caption) body.caption = caption;
+      const file = { url, mimetype: media?.mimetype || undefined, filename };
+      const body = {
+        session: env.WAHA_SESSION,
+        chatId,
+        file,
+      };
+      if (caption) body.caption = caption;
 
-    let path = "/api/sendFile";
-    if (mimetype.startsWith("image/")) path = "/api/sendImage";
-    else if (mimetype.startsWith("video/")) path = "/api/sendVideo";
-    else if (mimetype.startsWith("audio/")) path = "/api/sendVoice";
+      let path = "/api/sendFile";
+      if (mimetype.startsWith("image/")) path = "/api/sendImage";
+      else if (mimetype.startsWith("video/")) path = "/api/sendVideo";
+      else if (mimetype.startsWith("audio/")) path = "/api/sendVoice";
 
-    return wahaFetch(path, { method: "POST", body });
-  });
+      return wahaFetch(path, { method: "POST", body });
+    },
+  );
 }
 
 // Alertas de rate-limit ao dono (DM) — purpose owner_alert nunca é @g.us.

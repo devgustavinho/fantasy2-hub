@@ -1,5 +1,9 @@
 import { env } from "../../env.js";
 import { dayKey } from "./chatStore.js";
+import {
+  isBannedGroupSendText,
+  LEGACY_MENTION_FOLLOWUP_TEXT,
+} from "./outbound.js";
 import { digitsOnly, phoneFromJid, phonesMatch } from "./phones.js";
 
 /**
@@ -466,9 +470,6 @@ export function shouldForwardAnnounce({
   return true;
 }
 
-/** Texto legado do follow-up #78 (não enviamos mais) — só p/ skip RAG em msgs antigas. */
-const LEGACY_ANNOUNCE_FOLLOWUP = "Aviso acima — atenção, moradores.";
-
 /**
  * Echo no grupão do forward do bot (sem DB). Inclui follow-up legado do #78.
  * @param {{ fromMe?: boolean, isForwarded?: boolean, body?: string, mentionIds?: string[] }} msg
@@ -476,7 +477,8 @@ const LEGACY_ANNOUNCE_FOLLOWUP = "Aviso acima — atenção, moradores.";
 export function isAnnounceBotOutbound(msg) {
   if (!msg?.fromMe) return false;
   if (msg.isForwarded) return true;
-  if (String(msg.body || "").trim() === LEGACY_ANNOUNCE_FOLLOWUP) return true;
+  if (isBannedGroupSendText(msg.body)) return true;
+  if (String(msg.body || "").trim() === LEGACY_MENTION_FOLLOWUP_TEXT) return true;
   if ((msg.mentionIds || []).some((m) => String(m).trim().toLowerCase() === "all")) {
     return true;
   }

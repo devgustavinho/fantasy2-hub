@@ -29,9 +29,11 @@ function assert(cond, msg) {
 
 const {
   PURPOSE_ANNOUNCE_FORWARD,
+  LEGACY_MENTION_FOLLOWUP_TEXT,
   authorizeOutbound,
   checkGroupSendSlot,
   evaluateOutboundGate,
+  isBannedGroupSendText,
   noteOutboundSuccess,
   ownerAlertChatId,
   resetOutboundStateForTests,
@@ -39,6 +41,7 @@ const {
   shouldSendAlert,
   tryConsumeGroupSendSlot,
 } = await import("./outbound.js");
+const { isWahaSendPath, wahaFetch } = await import("./client.js");
 
 const GROUP = "120363204757962029@g.us";
 const DM = "5585111111111@c.us";
@@ -143,5 +146,47 @@ const bad = await authorizeOutbound({
   kind: "sendText",
 });
 assert(bad.ok === false && bad.reason === "group_send_forbidden", "authorize grupo dm");
+
+// --- ban follow-up legado (qualquer grafia) ---
+assert(isBannedGroupSendText(LEGACY_MENTION_FOLLOWUP_TEXT) === true, "ban emdash");
+assert(
+  isBannedGroupSendText("Aviso acima - Atenção, moradores") === true,
+  "ban hífen + maiúscula (relato Gustavo)",
+);
+assert(
+  evaluateOutboundGate({
+    chatId: GROUP,
+    purpose: PURPOSE_ANNOUNCE_FORWARD,
+    kind: "sendText",
+    text: "Aviso acima - Atenção, moradores",
+  }).reason === "banned_followup_text",
+  "announce_forward + texto legado → block",
+);
+assert(
+  evaluateOutboundGate({
+    chatId: GROUP,
+    purpose: PURPOSE_ANNOUNCE_FORWARD,
+    kind: "sendText",
+    text: "Horário da piscina amanhã",
+  }).ok === true,
+  "announce fallback com texto de aviso real → ok",
+);
+
+// --- wahaFetch send sem gate → ungated_send ---
+assert(isWahaSendPath("/api/sendText") === true, "sendText é path de envio");
+assert(isWahaSendPath("/api/default/lids/pn/x") === false, "lids não é send");
+let ungated = null;
+try {
+  await wahaFetch("/api/sendText", {
+    method: "POST",
+    body: { session: "default", chatId: GROUP, text: "x" },
+  });
+} catch (err) {
+  ungated = err;
+}
+assert(
+  ungated?.code === "WAHA_OUTBOUND_BLOCKED" && ungated?.reason === "ungated_send",
+  "wahaFetch POST sendText sem gate → ungated_send",
+);
 
 console.log("waha outbound.selftest: ok");
