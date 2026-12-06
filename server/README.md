@@ -232,7 +232,7 @@ PDF do manual: `/documentos` (API `GET /docs/manual-do-proprietario`, morador ap
 | Grupão | `WAHA_GROUP_ID`: **silêncio total** + guard de saída: nenhum `send*` a `@g.us` exceto forward announce. Persistência continua p/ resumos |
 | Guard | Kill switch `WAHA_GROUP_SEND_ENABLED`; rate limit 1/min e 5/h por grupo (+ alerta DM ao 1º da allowlist, dedupe 1h); redirect teste `WAHA_ANNOUNCE_FORWARD_TO` |
 | Ask | Só **DM** ao bot → `askCondo` + cota 5/24h por número (`waha_ask_log`) |
-| Avisos | Se `WAHA_ANNOUNCE_GROUP_ID` setado: post no announce → **1×** forward (fallback) para `WAHA_GROUP_ID` ou `WAHA_ANNOUNCE_FORWARD_TO`; claim `announce:STANZA` |
+| Avisos | Se `WAHA_ANNOUNCE_GROUP_ID` setado: só **posts reais** (allowlist: texto/mídia/doc/áudio); ignora `encComment`/`encReaction`/reações/protocol/poll/SKDM-só e vazios **antes** do claim/rate limit; forward 1×; claim `announce:STANZA` |
 | Resumo | `resumo` em **DM** só de `WAHA_SUMMARY_ALLOWLIST` → responde **no mesmo DM** de quem pediu; lê o chat do grupão |
 | Store | SQLite por dia em `WAHA_CHAT_DATA_DIR`, retenção 7 dias |
 | Health | `GET /waha/health` |
