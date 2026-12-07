@@ -46,3 +46,4 @@ jobs:
           node src/modules/waha/handler.selftest.js
           node src/modules/waha/claim.selftest.js
           node src/modules/waha/outbound.selftest.js
+          node src/modules/waha/announce.forward.selftest.js

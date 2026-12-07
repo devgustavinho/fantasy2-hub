@@ -448,6 +448,147 @@ export function isAnnounceGroup(chatId) {
   return String(chatId) === configured || String(chatId).startsWith(configured.split("@")[0]);
 }
 
+/** Tipos de post real que podem ser encaminhados (ALLOWLIST). */
+export const ANNOUNCE_FORWARD_ALLOWED_TYPES = Object.freeze([
+  "conversation",
+  "extendedTextMessage",
+  "imageMessage",
+  "videoMessage",
+  "documentMessage",
+  "documentWithCaptionMessage",
+  "audioMessage",
+  "pttMessage",
+]);
+
+/** Chaves de metadado / envelope que não contam como conteúdo. */
+const ANNOUNCE_MESSAGE_META_KEYS = new Set([
+  "messageContextInfo",
+  "senderKeyDistributionMessage",
+  "deviceSentMessage",
+  "messageStubParameters",
+  "messageStubType",
+]);
+
+/**
+ * Tipos presentes em `_data.message` / `message` do payload WAHA.
+ * @param {object} payload
+ * @returns {string[]}
+ */
+export function extractWahaInnerMessageTypes(payload) {
+  if (!payload || typeof payload !== "object") return [];
+  const data = payload._data && typeof payload._data === "object" ? payload._data : {};
+  const inner =
+    (data.message && typeof data.message === "object" && data.message) ||
+    (data.Message && typeof data.Message === "object" && data.Message) ||
+    (payload.message && typeof payload.message === "object" && payload.message) ||
+    null;
+  if (!inner) return [];
+  return Object.keys(inner).filter((k) => inner[k] != null);
+}
+
+function announceTextFromPayload(payload) {
+  if (!payload || typeof payload !== "object") return "";
+  if (typeof payload.body === "string" && payload.body.trim()) return payload.body.trim();
+  const data = payload._data && typeof payload._data === "object" ? payload._data : {};
+  const inner =
+    (data.message && typeof data.message === "object" && data.message) ||
+    (payload.message && typeof payload.message === "object" && payload.message) ||
+    {};
+  if (typeof inner.conversation === "string" && inner.conversation.trim()) {
+    return inner.conversation.trim();
+  }
+  const ext = inner.extendedTextMessage;
+  if (ext && typeof ext.text === "string" && ext.text.trim()) return ext.text.trim();
+  for (const key of [
+    "imageMessage",
+    "videoMessage",
+    "documentMessage",
+    "documentWithCaptionMessage",
+  ]) {
+    const cap = inner[key]?.caption;
+    if (typeof cap === "string" && cap.trim()) return cap.trim();
+  }
+  return "";
+}
+
+function announceHasMedia(payload) {
+  if (!payload || typeof payload !== "object") return false;
+  if (payload.hasMedia === true) return true;
+  if (payload.media?.url) return true;
+  const types = extractWahaInnerMessageTypes(payload);
+  return types.some((t) =>
+    [
+      "imageMessage",
+      "videoMessage",
+      "documentMessage",
+      "documentWithCaptionMessage",
+      "audioMessage",
+      "pttMessage",
+    ].includes(t),
+  );
+}
+
+/**
+ * Decide se um inbound do announce deve ser encaminhado (ALLOWLIST + conteúdo).
+ * Não consome claim nem rate limit — pure.
+ * @param {{ raw?: object, body?: string, hasMedia?: boolean } | object} msgOrPayload
+ * @returns {{ ok: true, types: string[], allowed: string[] } | { ok: false, reason: string, types: string[] }}
+ */
+export function evaluateAnnounceForwardContent(msgOrPayload) {
+  const payload =
+    msgOrPayload && typeof msgOrPayload === "object" && msgOrPayload.raw
+      ? msgOrPayload.raw
+      : msgOrPayload && typeof msgOrPayload === "object"
+        ? msgOrPayload
+        : {};
+
+  const types = extractWahaInnerMessageTypes(payload);
+  const contentTypes = types.filter((t) => !ANNOUNCE_MESSAGE_META_KEYS.has(t));
+  const allowed = contentTypes.filter((t) =>
+    ANNOUNCE_FORWARD_ALLOWED_TYPES.includes(t),
+  );
+  const text = announceTextFromPayload({
+    ...payload,
+    body:
+      typeof msgOrPayload?.body === "string"
+        ? msgOrPayload.body
+        : payload.body,
+  });
+  const hasMedia =
+    msgOrPayload?.hasMedia === true || announceHasMedia(payload);
+
+  if (contentTypes.length > 0 && allowed.length === 0) {
+    return { ok: false, reason: "type_not_allowed", types: contentTypes };
+  }
+
+  if (!text && !hasMedia && allowed.length === 0) {
+    return {
+      ok: false,
+      reason: contentTypes.length ? "no_content" : "empty_payload",
+      types: contentTypes,
+    };
+  }
+
+  // Tipo allowlisted de texto sem body/caption e sem mídia → vazio.
+  const textOnly = allowed.every((t) =>
+    t === "conversation" || t === "extendedTextMessage",
+  );
+  if (allowed.length > 0 && textOnly && !text && !hasMedia) {
+    return { ok: false, reason: "no_content", types: contentTypes };
+  }
+
+  if (allowed.length > 0) {
+    return { ok: true, types: contentTypes, allowed };
+  }
+
+  // Engine sem `_data.message` mas com body/mídia visível.
+  if (text || hasMedia) {
+    return { ok: true, types: contentTypes, allowed: ["inferred_content"] };
+  }
+
+  return { ok: false, reason: "no_content", types: contentTypes };
+}
+
 /**
  * Gate puro do encaminhamento announce → moradores.
  * Só `message` (não `message.any`), não fromMe, chat = announce configurado.

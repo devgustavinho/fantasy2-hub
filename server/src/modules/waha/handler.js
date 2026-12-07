@@ -14,6 +14,7 @@ import {
 import { appendGroupMessage } from "./chatStore.js";
 import {
   announceClaimKey,
+  evaluateAnnounceForwardContent,
   extractWahaMessageId,
   isAnnounceBotOutbound,
   isAnnounceGroup,
@@ -59,6 +60,21 @@ async function forwardAnnounceToResidents(msg, eventName) {
   if (!dest) {
     console.info("[waha] announce skip: destino vazio (WAHA_GROUP_ID / FORWARD_TO)");
     return { skipped: "no_dest", action: "announce_forward" };
+  }
+
+  // ALLOWLIST de tipos + conteúdo — ANTES do claim/rate limit.
+  const content = evaluateAnnounceForwardContent(msg);
+  if (!content.ok) {
+    console.info("[waha] announce skip", {
+      reason: content.reason,
+      types: content.types || [],
+      messageId: msg.id || null,
+    });
+    return {
+      skipped: content.reason,
+      action: "announce_forward",
+      types: content.types || [],
+    };
   }
 
   const claimKey = announceClaimKey(msg.id);
