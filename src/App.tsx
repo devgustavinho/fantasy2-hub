@@ -87,8 +87,8 @@ export default function App() {
         <VisitBeacon />
         <BrowserRouter>
           <Routes>
-            {/* Login só na rota oculta (build env). Rotas públicas antigas → descontinuação. */}
-            {hiddenSigninPath ? <Route path={hiddenSigninPath} element={<Login />} /> : null}
+            {/* Login só na rota oculta fixa. Rotas públicas antigas → descontinuação. */}
+            <Route path={hiddenSigninPath} element={<Login />} />
             <Route path="/login" element={<Discontinued />} />
             <Route path="/register" element={<Discontinued />} />
             <Route path="/esqueci-senha" element={<Discontinued />} />

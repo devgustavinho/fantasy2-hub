@@ -9,17 +9,17 @@ No projeto Pages do Fantasy 2 Hub (`fantasy2-hub.pages.dev`):
 
 1. **Settings → Environment variables** (Production):
    - Confirme `VITE_API_URL` apontando para a API.
-   - Defina `VITE_HIDDEN_SIGNIN_PATH` com um caminho **não óbvio** que comece com `/`
-     (ex. um slug longo aleatório). **Não** use `/login`, `/register`, `/admin`, `/perfil`.
-   - O valor **não** deve ser commitado no repositório.
+   - A rota de login dos mantenedores é **fixa no código**: `/admin-login`.
+     Não há variável de ambiente a configurar para o caminho.
 2. Dispare um novo deploy/build do Pages para o commit mergeado (Git push em `main`
-   ou “Retry deployment”), para o build embutir a env no bundle.
+   ou “Retry deployment”).
 3. Após o deploy:
    - `https://fantasy2-hub.pages.dev/` deve mostrar só a página de descontinuação
      (frase *Até mais e obrigado pelos peixes*).
    - `/login`, `/register`, rotas antigas e URLs inventadas → mesma página.
-   - A rota oculta (valor de `VITE_HIDDEN_SIGNIN_PATH`) abre o formulário de login
-     com `noindex` (sem links de cadastro / esqueci senha).
+   - `/admin-login` abre o formulário de login com `noindex`
+     (sem links de cadastro / esqueci senha). O fallback SPA em `public/_redirects`
+     já cobre essa rota no Pages.
 4. PWA: abra o app instalado; o service worker novo (`f2h-discontinued-v1`) deve
    `skipWaiting` / `clientsClaim` e limpar caches antigos. Se ainda aparecer shell
    antigo, force fechar o PWA e reabrir (ou limpe dados do site uma vez).
